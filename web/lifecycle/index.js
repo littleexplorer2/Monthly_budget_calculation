@@ -40,9 +40,15 @@
       async function heartbeatTab() {
         if (runtime.tabUnregistered) return;
         try {
-          await apiModule.api('/api/tabs/heartbeat', {
+          const status = await apiModule.api('/api/tabs/heartbeat', {
             method: 'POST', body: { tab_id: TAB_ID }, timeout: 8000,
           });
+          // 后端不会让已注销标签页被迟到的在途心跳重新登记。若当前页面仍
+          // 存活而首次注册确实丢失，则由当前文档显式重新注册。
+          if (status && status.registered === false) {
+            if (!runtime.tabUnregistered) service.registerTab();
+            return;
+          }
         } catch (_) { /* 短暂失败由下一次心跳或服务端租约处理 */ }
         service.scheduleTabHeartbeat();
       }

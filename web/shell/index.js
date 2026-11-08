@@ -338,7 +338,21 @@
         const analysisToolbar = sharedModule.$('.analysis-toolbar');
         if (analysisToolbar) {
           analysisToolbar.addEventListener('change', (ev) => {
-            if (ev.target.closest('.tag-check, select')) analysisModule.renderAnalysis();
+            if (ev.target.closest('.tag-check')) analysisModule.renderAnalysis();
+          });
+          analysisToolbar.addEventListener('click', (ev) => {
+            const option = ev.target.closest('[data-action="select-analysis-range"]');
+            if (option) {
+              analysisModule.selectAnalysisRange(option.dataset.rangeKind, option.dataset.month);
+            }
+          });
+          analysisToolbar.addEventListener('keydown', (ev) => {
+            analysisModule.handleAnalysisRangeKeydown(ev);
+          });
+          sharedModule.$$('details[data-analysis-range]').forEach((details) => {
+            details.addEventListener('toggle', () => {
+              analysisModule.handleAnalysisRangeToggle(details);
+            });
           });
         }
 

@@ -27,6 +27,10 @@ from . import service as legacy
 
 
 SCHEMA_VERSION = 2
+_MONTH_MUTABLE_FIELDS = ("itinerary", "options", "standards", "subscriptions", "result")
+_GLOBAL_MUTABLE_FIELDS = (
+    "annualBudgetsByYear", "annualResultsByYear", "assetPortfoliosById",
+)
 _V1_TOP_LEVEL_FIELDS = {
     "version", "updatedAt", "year", "month", "itineraryByMonth",
     "optionsByMonth", "overridesByMonth", "resultsByMonth",
@@ -591,20 +595,33 @@ def save_month(month: str, data: dict, *, base_revision: int) -> dict:
             raise app_contracts.StateConflictError(
                 f"月份 {month} 尚未建立；请先确认新增月份"
             )
-        if current["revision"] != base_revision:
-            raise app_contracts.StateConflictError(
-                f"月份 {month} 已从修订 {base_revision} 更新为 {current['revision']}；本次旧实体未覆盖"
-            )
+        # 页面关闭时，普通 PUT 可能已把同一份内容写成较新修订，但其响应尚未
+        # 回到浏览器。先按磁盘元数据严格规范化，再把这种重复包视为幂等成功；
+        # 内容不同的旧包仍必须走 CAS 冲突，不能覆盖其它标签页。
         candidate = dict(data or {})
         candidate.update({
             "schemaVersion": SCHEMA_VERSION,
             "month": month,
             "createdAt": current["createdAt"],
             "createdFrom": copy.deepcopy(current["createdFrom"]),
-            "revision": current["revision"] + 1,
-            "updatedAt": _utc_now(),
+            "revision": current["revision"],
+            "updatedAt": current["updatedAt"],
         })
-        document = normalize_month_document(candidate, expected_month=month)
+        normalized = normalize_month_document(candidate, expected_month=month)
+        valid_replayed_revision = (
+            isinstance(base_revision, int) and not isinstance(base_revision, bool)
+            and 1 <= base_revision <= current["revision"]
+        )
+        if valid_replayed_revision and all(
+                normalized[field] == current[field] for field in _MONTH_MUTABLE_FIELDS):
+            return current
+        if current["revision"] != base_revision:
+            raise app_contracts.StateConflictError(
+                f"月份 {month} 已从修订 {base_revision} 更新为 {current['revision']}；本次旧实体未覆盖"
+            )
+        normalized["revision"] = current["revision"] + 1
+        normalized["updatedAt"] = _utc_now()
+        document = normalize_month_document(normalized, expected_month=month)
         input_fields = ("itinerary", "options", "standards", "subscriptions")
         if any(document[field] != current[field] for field in input_fields) and document["result"]:
             # PUT 只能编辑月份输入或把旧结果标记过期；新鲜结果只允许由
@@ -657,19 +674,29 @@ def delete_month(month: str, *, base_revision: int) -> None:
 def save_global(data: dict, *, base_revision: int) -> dict:
     with legacy._state_disk_lock:
         current = _read_global_unlocked()
+        candidate = dict(data or {})
+        candidate.update({
+            "schemaVersion": SCHEMA_VERSION,
+            "revision": current["revision"],
+            "updatedAt": current["updatedAt"],
+            # 选择不参与业务 CAS；慢业务写必须保留磁盘上的最新选择。
+            "selectedMonth": current["selectedMonth"],
+        })
+        normalized = normalize_global_document(candidate)
+        valid_replayed_revision = (
+            isinstance(base_revision, int) and not isinstance(base_revision, bool)
+            and 0 <= base_revision <= current["revision"]
+        )
+        if valid_replayed_revision and all(
+                normalized[field] == current[field] for field in _GLOBAL_MUTABLE_FIELDS):
+            return current
         if current["revision"] != base_revision:
             raise app_contracts.StateConflictError(
                 f"全局数据已从修订 {base_revision} 更新为 {current['revision']}；本次旧实体未覆盖"
             )
-        candidate = dict(data or {})
-        candidate.update({
-            "schemaVersion": SCHEMA_VERSION,
-            "revision": current["revision"] + 1,
-            "updatedAt": _utc_now(),
-            # 选择不参与业务 CAS；慢业务写必须保留磁盘上的最新选择。
-            "selectedMonth": current["selectedMonth"],
-        })
-        document = normalize_global_document(candidate)
+        normalized["revision"] = current["revision"] + 1
+        normalized["updatedAt"] = _utc_now()
+        document = normalize_global_document(normalized)
         storage.atomic_write_text(GLOBAL_STATE_FILE, _json_text(document))
         return document
 
@@ -879,7 +906,10 @@ def _ensure_post_migration_checkpoint(*, source_hash: str, months: dict[str, dic
         reason="post-v1-to-v2-migration",
         state_lock=legacy._state_disk_lock,
         defaults_lock=app_defaults.defaults_disk_lock,
+        retention="defer",
     )
+    if checkpoint is None:
+        raise ValueError("v2 迁移后缺少可备份的权威状态")
     _write_migration_pending(
         source_hash=source_hash, months=months, global_document=global_document,
         month_summaries=month_summaries, backup=backup,
@@ -1009,17 +1039,21 @@ def _resume_pending_migration_report(*, months: dict[str, dict],
     summaries = pending.get("monthSummaries")
     if not isinstance(summaries, list) or len(summaries) != len(months):
         raise ValueError("迁移待完成证据缺少逐月来源摘要")
+    from application import backups as app_backups
+
     post_checkpoint_value = pending.get("postMigrationCheckpoint")
     if not isinstance(post_checkpoint_value, str) or not post_checkpoint_value:
         raise ValueError("迁移待完成证据缺少迁移后检查点")
     post_checkpoint = Path(post_checkpoint_value)
     if not post_checkpoint.is_dir():
-        from application import backups as app_backups
         post_checkpoint = app_backups.create_data_backup(
             reason="post-v1-to-v2-migration-recovery",
             state_lock=legacy._state_disk_lock,
             defaults_lock=app_defaults.defaults_disk_lock,
+            retention="defer",
         )
+        if post_checkpoint is None:
+            raise ValueError("迁移续跑缺少可恢复的 v2 检查点")
     backup_value = pending.get("preMigrationBackup")
     backup = Path(backup_value) if isinstance(backup_value, str) and backup_value else None
     report = _write_migration_report(
@@ -1028,9 +1062,13 @@ def _resume_pending_migration_report(*, months: dict[str, dict],
         backup=backup, post_checkpoint=post_checkpoint,
     )
     pending_path.unlink(missing_ok=True)
+    backup_retention = app_backups.enforce_backup_retention(
+        latest_snapshot=post_checkpoint,
+    )
     return {
         "migrated": False, "status": "report-completed",
         "report": str(report), "checkpoint": str(post_checkpoint),
+        "backupRetention": backup_retention,
     }
 
 
@@ -1044,6 +1082,8 @@ def validate_v2_store() -> tuple[dict[str, dict], dict]:
 
 def migrate_v1_to_v2() -> dict:
     """幂等执行一次性 v1 → v2 迁移；不会在普通 API 中读取 v1。"""
+    from application import backups as app_backups
+
     with legacy._state_disk_lock:
         if GLOBAL_STATE_FILE.exists():
             global_document = load_global()
@@ -1088,6 +1128,7 @@ def migrate_v1_to_v2() -> dict:
                     state_lock=legacy._state_disk_lock,
                     defaults_lock=app_defaults.defaults_disk_lock,
                     legacy_v1_only=True,
+                    retention="defer",
                 )
             post_checkpoint = _ensure_post_migration_checkpoint(
                 source_hash=source_hash, months=months,
@@ -1100,9 +1141,13 @@ def migrate_v1_to_v2() -> dict:
                 month_summaries=month_summaries, backup=backup,
                 post_checkpoint=post_checkpoint,
             )
+            backup_retention = app_backups.enforce_backup_retention(
+                latest_snapshot=post_checkpoint,
+            )
             return {
                 "migrated": False, "status": "archive-completed",
                 "report": str(report), "checkpoint": str(post_checkpoint),
+                "backupRetention": backup_retention,
             }
 
         if not APP_STATE_FILE.exists():
@@ -1135,6 +1180,7 @@ def migrate_v1_to_v2() -> dict:
                     reason="resume-v1-to-v2-migration",
                     state_lock=legacy._state_disk_lock,
                     defaults_lock=app_defaults.defaults_disk_lock,
+                    retention="defer",
                 )
             _write_migration_pending(
                 source_hash=source_hash, months=months,
@@ -1150,6 +1196,7 @@ def migrate_v1_to_v2() -> dict:
                     reason="pre-v1-to-v2-migration",
                     state_lock=legacy._state_disk_lock,
                     defaults_lock=app_defaults.defaults_disk_lock,
+                    retention="defer",
                 )
             _write_migration_pending(
                 source_hash=source_hash, months=months,
@@ -1186,9 +1233,13 @@ def migrate_v1_to_v2() -> dict:
             month_summaries=month_summaries, backup=backup,
             post_checkpoint=post_checkpoint,
         )
+        backup_retention = app_backups.enforce_backup_retention(
+            latest_snapshot=post_checkpoint,
+        )
         return {
             "migrated": True, "status": "completed", "months": len(months),
             "report": str(report), "checkpoint": str(post_checkpoint),
+            "backupRetention": backup_retention,
         }
 
 
@@ -1303,6 +1354,7 @@ def restore_backup(*, backup_id: str, base_token: str, user_confirmed: bool) -> 
                 reason=f"pre-restore-{backup_id}",
                 state_lock=legacy._state_disk_lock,
                 defaults_lock=app_defaults.defaults_disk_lock,
+                retention="defer",
             )
         except ValueError as exc:
             # 损坏的当前 JSON 正是恢复入口需要处理的场景；它不能冒充有效快照，
@@ -1325,6 +1377,7 @@ def restore_backup(*, backup_id: str, base_token: str, user_confirmed: bool) -> 
         published_months = False
         published_global = False
         published_defaults = False
+        post_restore_backup = None
         try:
             for month, document in sorted(restored_months.items()):
                 storage.atomic_write_text(staging_months / f"{month}.json", _json_text(document))
@@ -1350,6 +1403,14 @@ def restore_backup(*, backup_id: str, base_token: str, user_confirmed: bool) -> 
                 app_defaults.restore_builtin_defaults()
             elif not app_defaults.load_saved_defaults():
                 raise ValueError(app_defaults.defaults_load_error() or "恢复后的默认配置无法加载")
+            post_restore_backup = app_backups.create_data_backup(
+                reason=f"post-restore-{backup_id}",
+                state_lock=legacy._state_disk_lock,
+                defaults_lock=app_defaults.defaults_disk_lock,
+                retention="defer",
+            )
+            if post_restore_backup is None:
+                raise ValueError("恢复后的权威状态未能建立完整快照")
         except Exception:
             # 删除的都是本次 staging 发布物，随后把精确移动到 tombstone 的旧文件放回。
             if published_months and MONTHS_DIR.exists():
@@ -1378,11 +1439,16 @@ def restore_backup(*, backup_id: str, base_token: str, user_confirmed: bool) -> 
             LEGACY_DATA_DIR.mkdir(parents=True, exist_ok=True)
             recovery_archive = LEGACY_DATA_DIR / f"recovery-before-restore-{token}"
             os.replace(tombstone, recovery_archive)
+        backup_retention = app_backups.enforce_backup_retention(
+            latest_snapshot=post_restore_backup,
+        )
         return {
             "restored": True,
             "backupId": backup_id,
             "months": len(restored_months),
             "preRestoreBackup": str(pre_restore_backup) if pre_restore_backup else None,
+            "postRestoreBackup": str(post_restore_backup),
+            "backupRetention": backup_retention,
             "recoveryArchive": str(recovery_archive) if recovery_archive else None,
             "currentToken": app_backups.current_data_token(),
         }

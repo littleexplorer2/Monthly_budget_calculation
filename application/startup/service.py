@@ -103,12 +103,12 @@ def main() -> None:
         print(f"迁移报告：{migration.get('report')}")
     print(f"月份实体：data/months/（{len(months)} 个月，{len(itin_months)} 个有行程）")
     if month_errors:
-        print(f"警告：{len(month_errors)} 个月份文件损坏，已隔离；请从只追加备份核对恢复：")
+        print(f"警告：{len(month_errors)} 个月份文件损坏，已隔离；请从最新完整备份核对恢复：")
         for filename, message in sorted(month_errors.items()):
             print(f"  - {filename}: {message}")
     print(f"全局数据：data/global.json（修订 {global_state['revision']}）")
     print(f"汇率缓存：data/rates/（{len(app_rates.list_rate_months())} 个月）")
-    print(f"退出备份：{app_config.BACKUP_DIR}（只追加，不参与预算计算）")
+    print(f"退出备份：{app_config.BACKUP_DIR}（稳定状态只保留最新完整版本，不参与预算计算）")
     if not itin_months:
         print("提示：行程仍为空；可在预算页确认新增月份后录入行程。")
     if args.open_browser:
@@ -142,6 +142,13 @@ def main() -> None:
                 state_lock=app_state.state_disk_lock,
                 defaults_lock=app_defaults.defaults_disk_lock,
             )
-            logging.getLogger("budget-web").info("退出备份已创建：%s", backup_path)
+            if backup_path is None:
+                logging.getLogger("budget-web").info(
+                    "当前没有完整 v2 状态；保留已有最新恢复点",
+                )
+            else:
+                logging.getLogger("budget-web").info(
+                    "最新退出备份已创建并执行单份保留：%s", backup_path,
+                )
         except Exception:
             logging.getLogger("budget-web").exception("服务已停止，但退出备份创建失败")

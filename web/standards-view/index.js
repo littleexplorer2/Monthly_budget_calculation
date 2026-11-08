@@ -107,7 +107,8 @@
         sharedModule.$('#variable-standards-table').innerHTML = html || '<p class="empty">暂无定居地点</p>';
 
         html = '';
-        const derivedFixed = (values.fixed && (values.fixed.Mainland || values.fixed.Overseas)) || {};
+        const activeRegion = state.region === 'Overseas' ? 'Overseas' : 'Mainland';
+        const derivedFixed = (values.fixed && values.fixed[activeRegion]) || {};
         for (const curr of sharedModule.EXTRA_CURRENCIES) {
           html += sharedModule.budgetRowHtml({
             color: extraColor[curr] || '#6d28d9',

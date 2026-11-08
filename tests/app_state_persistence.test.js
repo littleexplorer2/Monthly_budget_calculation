@@ -109,6 +109,8 @@ function loadAppForTest() {
       saveSelection: modules.persistence.saveSelection,
       unregister: modules.lifecycle.unregisterTab,
       register: modules.lifecycle.registerTab,
+      heartbeat: modules.lifecycle.heartbeatTab,
+      lifecycleRuntime: modules.lifecycle.runtime,
       runtime: modules.persistence.runtime,
       state: modules.state.state,
       setApi(mock) {
@@ -303,6 +305,41 @@ test('bfcache pagehide leaves the tab registered and later edits remain writable
   });
   assert.equal(await app.flush(), true);
   assert.equal(writes, 1);
+});
+
+test('missing heartbeat registration is restored only while the page is still active', async () => {
+  const active = loadAppForTest();
+  const activeCalls = [];
+  active.setApi(async (url) => {
+    activeCalls.push(url);
+    if (url === '/api/tabs/heartbeat') return { open_tabs: 0, registered: false };
+    if (url === '/api/tabs/register') return { open_tabs: 1 };
+    throw new Error(`unexpected ${url}`);
+  });
+  await active.heartbeat();
+  assert.deepEqual(activeCalls, ['/api/tabs/heartbeat', '/api/tabs/register']);
+  clearTimeout(active.lifecycleRuntime.tabHeartbeatTimer);
+
+  const closing = loadAppForTest();
+  const closingCalls = [];
+  let resolveHeartbeat;
+  closing.setApi((url) => {
+    closingCalls.push(url);
+    if (url === '/api/tabs/heartbeat') {
+      return new Promise((resolve) => { resolveHeartbeat = resolve; });
+    }
+    if (url === '/api/tabs/register') return Promise.resolve({ open_tabs: 1 });
+    throw new Error(`unexpected ${url}`);
+  });
+  closing.setBeacon(() => true);
+  const pendingHeartbeat = closing.heartbeat();
+  closing.unregister();
+  resolveHeartbeat({ open_tabs: 0, registered: false });
+  await pendingHeartbeat;
+  assert.deepEqual(closingCalls, ['/api/tabs/heartbeat'],
+    '页面注销后返回的迟到心跳不得再次注册标签页');
+  assert.equal(closing.lifecycleRuntime.tabUnregistered, true);
+  assert.equal(closing.lifecycleRuntime.tabHeartbeatTimer, null);
 });
 
 test('a rejected persist chain is normalized so later writes are not poisoned', async () => {

@@ -135,22 +135,12 @@
       }
 
       function itemHtml(item) {
-        const purpose = item.kind === 'cash'
-          ? `<label class="field-stack"><span>用途</span><select data-asset-field="purpose" aria-label="资产用途">
-              ${Object.entries(PURPOSE_LABELS).map(([value, label]) => service.option(value, label, item.purpose === value)).join('')}
-            </select></label>`
-          : `<div class="field-stack asset-kind-note"><span>分类</span><strong>${sharedModule.esc(KIND_LABELS[item.kind])}</strong></div>`;
         return `<div class="asset-row" data-asset-id="${sharedModule.esc(item.id)}">
-          <label class="field-stack"><span>类型</span><select data-asset-field="kind" aria-label="资产类型">
-            ${Object.entries(KIND_LABELS).map(([value, label]) => service.option(value, label, item.kind === value)).join('')}
-          </select></label>
-          <label class="field-stack"><span>地点 / 机构</span><input type="text" maxlength="120" data-asset-field="location" value="${sharedModule.esc(item.location)}"></label>
-          <label class="field-stack asset-name"><span>账户 / 项目</span><input type="text" maxlength="120" data-asset-field="name" value="${sharedModule.esc(item.name)}"></label>
-          ${purpose}
-          <label class="field-stack"><span>币种</span><select data-asset-field="currency" aria-label="资产币种">
+          <label class="field-stack asset-project"><span>项目</span><input type="text" maxlength="120" data-asset-field="name" value="${sharedModule.esc(item.name)}" aria-label="资产项目"></label>
+          <label class="field-stack asset-amount"><span>金额</span><input type="number" min="0" step="0.01" data-asset-field="amount" value="${sharedModule.esc(item.amount)}"></label>
+          <label class="field-stack asset-currency"><span>币种</span><select data-asset-field="currency" aria-label="资产币种">
             ${sharedModule.EXTRA_CURRENCIES.map((currency) => service.option(currency, currency, item.currency === currency)).join('')}
           </select></label>
-          <label class="field-stack asset-amount"><span>金额</span><input type="number" min="0" step="0.01" data-asset-field="amount" value="${sharedModule.esc(item.amount)}"></label>
           <button type="button" class="icon-delete" data-action="delete-asset" title="删除资产条目" aria-label="删除资产条目">✕</button>
         </div>`;
       }
@@ -256,6 +246,14 @@
         sharedModule.$$('[data-asset-base-currency]').forEach((baseInput) => {
           baseInput.value = summary.baseByCurrency[baseInput.dataset.assetBaseCurrency];
         });
+        const baseTotal = sharedModule.$('#asset-base-total');
+        if (baseTotal) {
+          baseTotal.textContent = summary.baseComplete
+            ? service.cny(summary.baseTotal, true)
+            : summary.baseMissingRates.size
+              ? `待补 ${Array.from(summary.baseMissingRates).join('、')} 汇率`
+              : '待补计算基数';
+        }
         const total = sharedModule.$('#asset-current-total');
         if (total) total.textContent = service.cny(summary.total, true);
         const totalNote = sharedModule.$('#asset-total-note');

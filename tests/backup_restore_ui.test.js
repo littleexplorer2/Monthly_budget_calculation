@@ -25,7 +25,7 @@ test('data manager lists immutable backups and restores with the catalog CAS tok
   await env.app.openDataManager();
 
   const list = env.doc.querySelector('#data-modal-list');
-  assert.match(list.textContent, /不可变备份/);
+  assert.match(list.textContent, /最新完整备份/);
   assert.match(list.textContent, /2 个月/);
   assert.match(list.textContent, /恢复此备份/);
 

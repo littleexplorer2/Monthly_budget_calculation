@@ -340,6 +340,21 @@
         }));
       }
 
+      function sortDefaultDraftItems(items) {
+        const currencyOrder = new Map(
+          sharedModule.EXTRA_CURRENCIES.map((currency, index) => [currency, index]),
+        );
+        return (Array.isArray(items) ? items : []).map((item, index) => ({ item, index }))
+          .sort((left, right) => {
+            const leftRank = currencyOrder.has(left.item.currency)
+              ? currencyOrder.get(left.item.currency) : currencyOrder.size;
+            const rightRank = currencyOrder.has(right.item.currency)
+              ? currencyOrder.get(right.item.currency) : currencyOrder.size;
+            return leftRank - rightRank || left.index - right.index;
+          })
+          .map(({ item }) => item);
+      }
+
       function visibleDefaultDraftItems() {
         const draft = state.defaultsDraft && Array.isArray(state.defaultsDraft.subscriptions)
           ? state.defaultsDraft.subscriptions : [];
@@ -347,17 +362,21 @@
           .filter(([, entity]) => entity && entity.subscriptions && Array.isArray(entity.subscriptions.items))
           .sort(([left], [right]) => left.localeCompare(right))
           .at(-1);
-        if (!latest) return draft.filter((item) => item.includeByDefault === true);
+        if (!latest) {
+          return service.sortDefaultDraftItems(
+            draft.filter((item) => item.includeByDefault === true),
+          );
+        }
         const snapshot = latest[1].subscriptions;
         const currentById = new Map(snapshot.items.map((item) => [String(item.id), item]));
         const retired = new Set(Array.isArray(snapshot.retiredIds)
           ? snapshot.retiredIds.map((id) => String(id)) : []);
-        return draft.filter((item) => {
+        return service.sortDefaultDraftItems(draft.filter((item) => {
           const id = String(item.id);
           if (!item.includeByDefault || retired.has(id)) return false;
           const current = currentById.get(id);
           return !current || current.includeByDefault === true;
-        });
+        }));
       }
 
       function defaultDiffCount(left, right) {
@@ -420,7 +439,6 @@
             <div><span class="eyebrow">02 · SUBSCRIPTIONS</span><h2>订阅项目管理</h2></div>
             <button type="button" class="text-btn" data-action="add-default-subscription">＋ 新增默认订阅</button>
           </div>
-          <p class="sheet-rule">这里只显示仍计入默认的项目。新月份使用这里的标准金额；某个月单独修改金额不会影响其它月份。</p>
           <div class="subscription-default-column-hint" aria-hidden="true">
             <span>项目</span><span>币种</span><span>周期</span><span>金额</span><span>计入默认</span><span>适用预算</span>
           </div>
@@ -477,6 +495,12 @@
           item.name = name;
         } else if (field === 'currency' && sharedModule.EXTRA_CURRENCIES.includes(element.value)) {
           item.currency = element.value;
+          standardsViewModule.renderDefaultsPanel();
+          const rerenderedRow = sharedModule.$$('[data-default-subscription-id]')
+            .find((candidate) => candidate.dataset.defaultSubscriptionId === String(item.id));
+          const rerenderedField = rerenderedRow
+            && rerenderedRow.querySelector('[data-default-subscription-field="currency"]');
+          if (rerenderedField) rerenderedField.focus();
         } else if (field === 'cycle' && ['monthly', 'yearly'].includes(element.value)) {
           item.cycle = element.value;
           standardsViewModule.renderDefaultsPanel();
@@ -652,6 +676,7 @@
         itemHtml,
         defaultDraftItems,
         visibleDefaultDraftItems,
+        sortDefaultDraftItems,
         defaultDiffCount,
         defaultItemHtml,
         defaultsSectionHtml,

@@ -413,9 +413,9 @@ def _asset_rates_payload(start: str, end: str, rates: dict[str, pd.Series],
 
 
 
-# yfinance 的主下载与 Ticker.history 备援各自最多可能等待约 10 秒，
-# 两次尝试之间还有 1 秒退避。外层墙钟上限必须覆盖完整备援链，否则会在
-# 底层仍有机会成功时先返回失败，把正常但冷启动较慢的连接误报成不可达。
+# 这是面向页面探测的墙钟上限，不承诺中断 yfinance 内部已经开始的
+# cookie/crumb 或备援线程。超时只代表本次探测未完成，实际预算请求仍走
+# 正常行情管线并保留其错误原因。
 NETWORK_CHECK_TIMEOUT = 24.0
 
 
@@ -434,7 +434,10 @@ def api_network_check():
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="netcheck")
     try:
         # 注意：必须走原始下载器（绕过内存/磁盘缓存），否则离线时检测会“假通过”
-        fut = pool.submit(rates_core.get_historical_rates, ["HKD"], start, end)
+        fut = pool.submit(
+            rates_core.get_historical_rates,
+            ["HKD"], start, end, as_of=today,
+        )
         try:
             rates = fut.result(timeout=NETWORK_CHECK_TIMEOUT)
         except FutureTimeoutError:

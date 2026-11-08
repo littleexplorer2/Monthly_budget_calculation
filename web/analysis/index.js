@@ -36,6 +36,23 @@
         }).filter(Boolean);
       }
 
+      function collectAnalysisRangeMonths() {
+        const results = resultsModule.loadResultsMap();
+        return Object.keys(state.monthsByKey || {})
+          .filter((key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key)
+            && state.monthsByKey[key] && typeof state.monthsByKey[key] === 'object')
+          .sort()
+          .map((key) => {
+            const result = results[key];
+            const total = result && result.summary
+              ? Number(result.summary['总预算(人民币)']) : NaN;
+            let status = 'ready';
+            if (result && result.stale) status = 'stale';
+            else if (!result || !Number.isFinite(total)) status = 'pending';
+            return { key, label: service.monthKeyToLabel(key), status };
+          });
+      }
+
       function readAnalysisFilters() {
         const regionVals = sharedModule.$$('#analysis-tags-region input:checked').map((el) => el.value);
         const travelVals = sharedModule.$$('#analysis-tags-travel input:checked').map((el) => el.value);
@@ -49,23 +66,123 @@
         };
       }
 
-      function fillAnalysisRangeSelects(allKeys) {
-        const fromSel = sharedModule.$('#analysis-from');
-        const toSel = sharedModule.$('#analysis-to');
-        if (!fromSel || !toSel) return;
-        const prevFrom = fromSel.value;
-        const prevTo = toSel.value;
-        const opts = allKeys.map((k) => `<option value="${sharedModule.esc(k)}">${sharedModule.esc(service.monthKeyToLabel(k))}</option>`).join('');
-        fromSel.innerHTML = opts;
-        toSel.innerHTML = opts;
-        if (!allKeys.length) return;
-        fromSel.value = allKeys.includes(prevFrom) ? prevFrom : allKeys[0];
-        toSel.value = allKeys.includes(prevTo) ? prevTo : allKeys[allKeys.length - 1];
-        if (fromSel.value > toSel.value) {
-          const tmp = fromSel.value;
-          fromSel.value = toSel.value;
-          toSel.value = tmp;
+      function analysisRangeStatusLabel(status) {
+        if (status === 'stale') return '结果过期';
+        if (status === 'pending') return '待计算';
+        return '';
+      }
+
+      function renderAnalysisRangePicker(kind, months, selectedKey) {
+        const label = sharedModule.$(`[data-analysis-range-label="${kind}"]`);
+        const options = sharedModule.$(`[data-analysis-range-options="${kind}"]`);
+        const selected = months.find((month) => month.key === selectedKey);
+        if (label) {
+          label.textContent = selected
+            ? `${selected.label}${service.analysisRangeStatusLabel(selected.status)
+              ? ` · ${service.analysisRangeStatusLabel(selected.status)}` : ''}`
+            : '暂无月份';
         }
+        if (!options) return;
+        if (!months.length) {
+          options.innerHTML = '<span class="analysis-range-empty">暂无已保存月份</span>';
+          return;
+        }
+        options.innerHTML = months.map((month) => {
+          const status = service.analysisRangeStatusLabel(month.status);
+          return `<button type="button" role="option" aria-selected="${month.key === selectedKey ? 'true' : 'false'}"
+            class="analysis-range-option${month.key === selectedKey ? ' is-selected' : ''}"
+            data-action="select-analysis-range" data-range-kind="${kind}" data-month="${sharedModule.esc(month.key)}">
+            <span>${sharedModule.esc(month.label)}</span>${status ? `<small>${sharedModule.esc(status)}</small>` : ''}
+          </button>`;
+        }).join('');
+      }
+
+      function fillAnalysisRangeSelects(allMonths) {
+        const months = (Array.isArray(allMonths) ? allMonths : []).map((value) => (
+          typeof value === 'string'
+            ? { key: value, label: service.monthKeyToLabel(value), status: 'ready' }
+            : value
+        )).filter((month) => month && typeof month.key === 'string');
+        const allKeys = months.map((month) => month.key);
+        const fromInput = sharedModule.$('#analysis-from');
+        const toInput = sharedModule.$('#analysis-to');
+        if (!fromInput || !toInput) return;
+        const prevFrom = fromInput.value;
+        const prevTo = toInput.value;
+        if (!allKeys.length) {
+          fromInput.value = '';
+          toInput.value = '';
+          service.renderAnalysisRangePicker('from', months, '');
+          service.renderAnalysisRangePicker('to', months, '');
+          return;
+        }
+        fromInput.value = allKeys.includes(prevFrom) ? prevFrom : allKeys[0];
+        toInput.value = allKeys.includes(prevTo) ? prevTo : allKeys[allKeys.length - 1];
+        if (fromInput.value > toInput.value) {
+          const tmp = fromInput.value;
+          fromInput.value = toInput.value;
+          toInput.value = tmp;
+        }
+        service.renderAnalysisRangePicker('from', months, fromInput.value);
+        service.renderAnalysisRangePicker('to', months, toInput.value);
+      }
+
+      function selectAnalysisRange(kind, monthKey) {
+        if (!['from', 'to'].includes(kind)) return false;
+        const months = service.collectAnalysisRangeMonths();
+        if (!months.some((month) => month.key === monthKey)) return false;
+        const input = sharedModule.$(`#analysis-${kind}`);
+        const otherKind = kind === 'from' ? 'to' : 'from';
+        const otherInput = sharedModule.$(`#analysis-${otherKind}`);
+        if (!input || !otherInput) return false;
+        input.value = monthKey;
+        if (input.value > otherInput.value && kind === 'from') otherInput.value = input.value;
+        if (input.value < otherInput.value && kind === 'to') otherInput.value = input.value;
+        const details = sharedModule.$(`details[data-analysis-range="${kind}"]`);
+        if (details) details.open = false;
+        service.renderAnalysis();
+        const trigger = details && details.querySelector('summary');
+        if (trigger) trigger.focus();
+        return true;
+      }
+
+      function handleAnalysisRangeKeydown(event) {
+        const options = event.target.closest('.analysis-range-options');
+        if (!options) return false;
+        const buttons = Array.from(options.querySelectorAll('.analysis-range-option'));
+        if (!buttons.length) return false;
+        const current = buttons.indexOf(event.target.closest('.analysis-range-option'));
+        let next = null;
+        if (event.key === 'ArrowDown') next = buttons[Math.min(buttons.length - 1, Math.max(0, current + 1))];
+        else if (event.key === 'ArrowUp') next = buttons[Math.max(0, current < 0 ? 0 : current - 1)];
+        else if (event.key === 'Home') next = buttons[0];
+        else if (event.key === 'End') next = buttons[buttons.length - 1];
+        else if (event.key === 'Escape') {
+          const details = options.closest('details');
+          if (details) {
+            details.open = false;
+            const trigger = details.querySelector('summary');
+            if (trigger) trigger.focus();
+          }
+          event.preventDefault();
+          return true;
+        }
+        if (!next) return false;
+        next.focus();
+        next.scrollIntoView({ block: 'nearest' });
+        event.preventDefault();
+        return true;
+      }
+
+      function handleAnalysisRangeToggle(details) {
+        if (!details || !details.open) return false;
+        sharedModule.$$('details[data-analysis-range]').forEach((candidate) => {
+          if (candidate !== details) candidate.open = false;
+        });
+        const selected = details.querySelector('.analysis-range-option.is-selected')
+          || details.querySelector('.analysis-range-option');
+        if (selected) selected.scrollIntoView({ block: 'nearest' });
+        return true;
       }
 
       function destroyAnalysisChart() {
@@ -85,8 +202,9 @@
         const legend = sharedModule.$('#analysis-legend');
         if (!host) return;
 
+        const rangeMonths = service.collectAnalysisRangeMonths();
+        service.fillAnalysisRangeSelects(rangeMonths);
         const all = service.collectAnalysisMonths();
-        service.fillAnalysisRangeSelects(all.map((m) => m.key));
         const filters = service.readAnalysisFilters();
 
         let rows = all.filter((m) => {
@@ -205,8 +323,14 @@
       Object.assign(service, {
         monthKeyToLabel,
         collectAnalysisMonths,
+        collectAnalysisRangeMonths,
         readAnalysisFilters,
+        analysisRangeStatusLabel,
+        renderAnalysisRangePicker,
         fillAnalysisRangeSelects,
+        selectAnalysisRange,
+        handleAnalysisRangeKeydown,
+        handleAnalysisRangeToggle,
         destroyAnalysisChart,
         resizeAnalysisChart,
         renderAnalysis,

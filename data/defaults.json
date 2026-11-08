@@ -93,7 +93,7 @@
       "name": "香港每月话费",
       "currency": "HKD",
       "cycle": "monthly",
-      "amount": 42.0,
+      "amount": 48.0,
       "includeByDefault": true,
       "appliesTo": {
         "Mainland": true,
@@ -158,6 +158,54 @@
       "appliesTo": {
         "Mainland": true,
         "Overseas": false
+      }
+    },
+    {
+      "id": "sub-cc00cee3-2283-48de-8a66-57bd3cc2d395",
+      "name": "网易云音乐",
+      "currency": "CNY",
+      "cycle": "monthly",
+      "amount": 5.0,
+      "includeByDefault": true,
+      "appliesTo": {
+        "Mainland": true,
+        "Overseas": true
+      }
+    },
+    {
+      "id": "sub-9deaf092-ba75-479d-96e5-b30f6261c3a3",
+      "name": "Token",
+      "currency": "CNY",
+      "cycle": "monthly",
+      "amount": 50.0,
+      "includeByDefault": true,
+      "appliesTo": {
+        "Mainland": true,
+        "Overseas": true
+      }
+    },
+    {
+      "id": "sub-c3b9ead6-512b-46f6-8b35-209d51d59797",
+      "name": "ChatGPT Pro 订阅",
+      "currency": "HKD",
+      "cycle": "monthly",
+      "amount": 720.0,
+      "includeByDefault": true,
+      "appliesTo": {
+        "Mainland": true,
+        "Overseas": true
+      }
+    },
+    {
+      "id": "sub-1117ebee-34eb-4042-89b8-dfc7f816b5e8",
+      "name": "Starryblu 订阅",
+      "currency": "USD",
+      "cycle": "monthly",
+      "amount": 9.9,
+      "includeByDefault": true,
+      "appliesTo": {
+        "Mainland": true,
+        "Overseas": true
       }
     }
   ]

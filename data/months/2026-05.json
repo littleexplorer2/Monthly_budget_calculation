@@ -6,8 +6,8 @@
     "kind": "migrated-v1",
     "defaultsRevision": "c4cb68362673a6dc7286f159502d502234264d016dac9b230076eca53bd8748c"
   },
-  "revision": 1,
-  "updatedAt": "2026-11-05T11:04:14Z",
+  "revision": 9,
+  "updatedAt": "2026-11-06T00:53:34Z",
   "itinerary": {
     "Hong_Kong": [
       {
@@ -142,7 +142,6 @@
     },
     "_currency_names": {
       "CNY": "人民币",
-      "CNH": "离岸人民币",
       "HKD": "港币",
       "USD": "美元",
       "TWD": "新台币",
@@ -247,9 +246,22 @@
         "name": "网易云音乐",
         "currency": "CNY",
         "cycle": "monthly",
-        "amount": 0.0,
-        "included": true,
+        "amount": 5.0,
+        "included": false,
         "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-092ea3d4-7e31-4ed1-b723-0e41fd3400b5",
+        "name": "明日方舟月卡",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 30.0,
+        "included": true,
+        "includeByDefault": false,
         "appliesTo": {
           "Mainland": true,
           "Overseas": true
@@ -264,7 +276,7 @@
       "居住区域": "Overseas",
       "可变费用合计(人民币)": 4743.26,
       "固定费用合计(人民币)": 622.04,
-      "额外预算合计(人民币)": 0,
+      "额外预算合计(人民币)": 0.0,
       "总预算(人民币)": 5365.31
     },
     "daily_details": [
@@ -273,8 +285,8 @@
         "type": "可变预算",
         "currency": "HKD",
         "day_count": 18,
-        "daily_standard_local": 150,
-        "variable_cost_local": 2700,
+        "daily_standard_local": 150.0,
+        "variable_cost_local": 2700.0,
         "variable_cost_rmb": 2345.1
       },
       {
@@ -282,17 +294,17 @@
         "type": "可变预算",
         "currency": "CNY",
         "day_count": 4,
-        "daily_standard_local": 80,
-        "variable_cost_local": 320,
-        "variable_cost_rmb": 320
+        "daily_standard_local": 80.0,
+        "variable_cost_local": 320.0,
+        "variable_cost_rmb": 320.0
       },
       {
         "location": "Bangkok",
         "type": "旅居每日预算",
         "currency": "THB",
         "day_count": 9,
-        "daily_standard_local": 1100,
-        "variable_cost_local": 9900,
+        "daily_standard_local": 1100.0,
+        "variable_cost_local": 9900.0,
         "variable_cost_rmb": 2078.16
       }
     ],
@@ -300,43 +312,50 @@
       {
         "location": "Overseas",
         "type": "固定预算",
-        "currency": "USD",
-        "avg_rate": 6.8014,
-        "local_cost": 10,
-        "rmb_cost": 68.01
-      },
-      {
-        "location": "Overseas",
-        "type": "固定预算",
         "currency": "CNY",
-        "avg_rate": 1,
-        "local_cost": 59,
-        "rmb_cost": 59
+        "avg_rate": 1.0,
+        "local_cost": 59.0,
+        "rmb_cost": 59.0
       },
       {
         "location": "Overseas",
         "type": "固定预算",
         "currency": "HKD",
         "avg_rate": 0.8683,
-        "local_cost": 88,
+        "local_cost": 88.0,
         "rmb_cost": 76.41
+      },
+      {
+        "location": "Overseas",
+        "type": "固定预算",
+        "currency": "USD",
+        "avg_rate": 6.8014,
+        "local_cost": 10.0,
+        "rmb_cost": 68.01
       },
       {
         "location": "Bangkok",
         "type": "旅居一次性费用",
         "currency": "THB",
         "avg_rate": 0.2093,
-        "local_cost": 2000,
+        "local_cost": 2000.0,
         "rmb_cost": 418.62
       }
     ],
     "extra_details": [],
     "warnings": [],
     "deduped_entries": 0,
-    "savedAt": "2026/9/28 19:52:53",
+    "rate_source": {
+      "kind": "current_month",
+      "requested_month": "2026-05",
+      "fallback": false
+    },
+    "savedAt": "2026-11-06T00:53:34Z",
     "region": "Overseas",
     "includeTravel": true,
-    "stale": true,
-    "staleReason": "固定预算来源已改为订阅月均汇总"
+    "budgetModel": "subscription-fixed-monthly-equivalent-v2",
+    "stale": false,
+    "inputRevision": 8,
+    "staleReason": null
   }
 }

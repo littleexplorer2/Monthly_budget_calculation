@@ -6,8 +6,8 @@
     "kind": "migrated-v1",
     "defaultsRevision": "c4cb68362673a6dc7286f159502d502234264d016dac9b230076eca53bd8748c"
   },
-  "revision": 1,
-  "updatedAt": "2026-11-05T11:04:14Z",
+  "revision": 71,
+  "updatedAt": "2026-11-08T07:39:17Z",
   "itinerary": {
     "Chengdu": [
       {
@@ -140,7 +140,6 @@
     },
     "_currency_names": {
       "CNY": "人民币",
-      "CNH": "离岸人民币",
       "HKD": "港币",
       "USD": "美元",
       "TWD": "新台币",
@@ -167,7 +166,7 @@
         "name": "香港每月话费",
         "currency": "HKD",
         "cycle": "monthly",
-        "amount": 42.0,
+        "amount": 30.0,
         "included": true,
         "includeByDefault": true,
         "appliesTo": {
@@ -219,7 +218,7 @@
         "name": "Nomad 流量包",
         "currency": "USD",
         "cycle": "monthly",
-        "amount": 10.0,
+        "amount": 13.5,
         "included": true,
         "includeByDefault": true,
         "appliesTo": {
@@ -245,16 +244,96 @@
         "name": "网易云音乐",
         "currency": "CNY",
         "cycle": "monthly",
-        "amount": 0.0,
+        "amount": 5.0,
+        "included": false,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-1cd07315-dc91-4a11-a900-fef8c83565ce",
+        "name": "机场订阅",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 15.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-6c94631f-eb54-48f7-a284-a96c4b20c2e9",
+        "name": "Token",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 75.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-8031ab0d-6d07-4e63-99dd-ea9bf3a3173f",
+        "name": "ChatGPT Plus 订阅",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 139.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-da26bf8e-4292-49ec-8fa9-09a6830aba75",
+        "name": "Goodnotes 买断",
+        "currency": "HKD",
+        "cycle": "monthly",
+        "amount": 319.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-0c5bdb4e-85c8-4dd7-a642-9bdbb76afa26",
+        "name": "Starryblu 星空卡订阅",
+        "currency": "USD",
+        "cycle": "monthly",
+        "amount": 9.9,
         "included": true,
         "includeByDefault": true,
         "appliesTo": {
           "Mainland": true,
           "Overseas": true
         }
+      },
+      {
+        "id": "sub-8886c59d-d444-47ab-8f46-2598ed3a10a1",
+        "name": "GhatGPT 升级 Pro",
+        "currency": "USD",
+        "cycle": "monthly",
+        "amount": 85.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
       }
     ],
-    "retiredIds": []
+    "retiredIds": [
+      "sub-bbfb77ba-1c55-4243-ab18-c040c65ab1b4"
+    ]
   },
   "result": {
     "summary": {
@@ -262,7 +341,7 @@
       "居住区域": "Overseas",
       "可变费用合计(人民币)": 3532.31,
       "固定费用合计(人民币)": 1323.32,
-      "额外预算合计(人民币)": 982.28,
+      "额外预算合计(人民币)": 0.0,
       "总预算(人民币)": 4855.63
     },
     "daily_details": [
@@ -271,17 +350,17 @@
         "type": "可变预算",
         "currency": "CNY",
         "day_count": 1,
-        "daily_standard_local": 30,
-        "variable_cost_local": 30,
-        "variable_cost_rmb": 30
+        "daily_standard_local": 30.0,
+        "variable_cost_local": 30.0,
+        "variable_cost_rmb": 30.0
       },
       {
         "location": "Hong_Kong",
         "type": "可变预算",
         "currency": "HKD",
         "day_count": 20,
-        "daily_standard_local": 160,
-        "variable_cost_local": 3200,
+        "daily_standard_local": 160.0,
+        "variable_cost_local": 3200.0,
         "variable_cost_rmb": 2737.31
       },
       {
@@ -289,69 +368,51 @@
         "type": "可变预算",
         "currency": "CNY",
         "day_count": 9,
-        "daily_standard_local": 85,
-        "variable_cost_local": 765,
-        "variable_cost_rmb": 765
+        "daily_standard_local": 85.0,
+        "variable_cost_local": 765.0,
+        "variable_cost_rmb": 765.0
       }
     ],
     "fixed_details": [
       {
         "location": "Overseas",
         "type": "固定预算",
-        "currency": "USD",
-        "avg_rate": 6.7101,
-        "local_cost": 23.4,
-        "rmb_cost": 157.02
-      },
-      {
-        "location": "Overseas",
-        "type": "固定预算",
         "currency": "CNY",
-        "avg_rate": 1,
-        "local_cost": 119,
-        "rmb_cost": 119
+        "avg_rate": 1.0,
+        "local_cost": 258.0,
+        "rmb_cost": 258.0
       },
       {
         "location": "Overseas",
         "type": "固定预算",
         "currency": "HKD",
         "avg_rate": 0.8556,
-        "local_cost": 76,
-        "rmb_cost": 65.02
-      }
-    ],
-    "extra_details": [
-      {
-        "location": "Extra",
-        "type": "额外预算",
-        "currency": "CNY",
-        "avg_rate": 1,
-        "local_cost": 139,
-        "rmb_cost": 139
+        "local_cost": 395.0,
+        "rmb_cost": 337.95
       },
       {
-        "location": "Extra",
-        "type": "额外预算",
+        "location": "Overseas",
+        "type": "固定预算",
         "currency": "USD",
         "avg_rate": 6.7101,
-        "local_cost": 85,
-        "rmb_cost": 570.35
-      },
-      {
-        "location": "Extra",
-        "type": "额外预算",
-        "currency": "HKD",
-        "avg_rate": 0.8556,
-        "local_cost": 319,
-        "rmb_cost": 272.93
+        "local_cost": 108.4,
+        "rmb_cost": 727.37
       }
     ],
+    "extra_details": [],
     "warnings": [],
     "deduped_entries": 0,
-    "savedAt": "2026/10/1 12:56:45",
+    "rate_source": {
+      "kind": "current_month",
+      "requested_month": "2026-09",
+      "fallback": false
+    },
+    "savedAt": "2026-11-08T07:39:17Z",
     "region": "Overseas",
     "includeTravel": false,
-    "stale": true,
-    "staleReason": "固定预算来源已改为订阅月均汇总"
+    "budgetModel": "subscription-fixed-monthly-equivalent-v2",
+    "stale": false,
+    "inputRevision": 70,
+    "staleReason": null
   }
 }

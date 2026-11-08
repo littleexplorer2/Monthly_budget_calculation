@@ -116,3 +116,58 @@ test('删除月份的 revision DELETE 失败时本地实体和页面保持不变
   const cached = JSON.parse(storage.get('budget-web-state-v2'));
   assert.deepEqual(cached.months, before.months, 'localStorage v2 镜像也必须保持原实体');
 });
+
+test('时间段列出全部已保存月份并用滚动列表标记待计算与过期结果', async () => {
+  const state = {
+    version: 1,
+    year: 2026,
+    month: 11,
+    itineraryByMonth: {},
+    optionsByMonth: {},
+    overridesByMonth: {},
+    resultsByMonth: {},
+  };
+  for (let month = 3; month <= 11; month += 1) {
+    const key = `2026-${String(month).padStart(2, '0')}`;
+    state.optionsByMonth[key] = { region: 'Mainland', includeTravel: false, travelSelected: null };
+    if (month <= 8) {
+      state.resultsByMonth[key] = {
+        ...savedResult(),
+        summary: { ...savedResult().summary, '总预算(人民币)': month * 100 },
+        stale: false,
+      };
+    } else if (month === 9) {
+      state.resultsByMonth[key] = { ...savedResult(), stale: true };
+    }
+  }
+  const { doc, app } = createApp({ state });
+  await app.init();
+
+  const rangeMonths = app.collectAnalysisRangeMonths();
+  assert.equal(rangeMonths.length, 9);
+  assert.deepEqual(rangeMonths.map((row) => row.key), [
+    '2026-03', '2026-04', '2026-05', '2026-06', '2026-07',
+    '2026-08', '2026-09', '2026-10', '2026-11',
+  ]);
+  assert.equal(rangeMonths.find((row) => row.key === '2026-09').status, 'stale');
+  assert.equal(rangeMonths.find((row) => row.key === '2026-10').status, 'pending');
+  assert.equal(app.collectAnalysisMonths().length, 6, '图表仍只消费有效且未过期的结果');
+  app.renderAnalysis();
+  assert.equal(doc.querySelectorAll('[data-analysis-range-options="from"] .analysis-range-option').length, 9);
+  assert.match(doc.querySelector('[data-analysis-range-label="to"]').textContent, /2026年11月.*待计算/);
+
+  assert.equal(app.selectAnalysisRange('from', '2026-10'), true);
+  assert.equal(doc.querySelector('#analysis-from').value, '2026-10');
+  assert.equal(doc.querySelector('#analysis-to').value, '2026-11');
+  assert.equal(doc.querySelector('#analysis-month-count').textContent, '0');
+
+  const options = doc.querySelector('[data-analysis-range-options="from"]');
+  const first = options.querySelector('.analysis-range-option');
+  first.focus();
+  let prevented = false;
+  app.handleAnalysisRangeKeydown({
+    target: first, key: 'End', preventDefault() { prevented = true; },
+  });
+  assert.equal(doc.activeElement, options.querySelectorAll('.analysis-range-option').at(-1));
+  assert.equal(prevented, true);
+});

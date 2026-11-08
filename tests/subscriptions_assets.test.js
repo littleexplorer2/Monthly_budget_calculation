@@ -359,6 +359,7 @@ test('订阅地点下拉独立控制内地与海外显示和固定预算汇总',
   assert.deepEqual(JSON.parse(JSON.stringify(app.subscriptionTotals())), { CNY: 15, HKD: 0, USD: 0 });
   assert.equal(app.state.standards.fixed.Mainland.CNY, 15);
   assert.equal(app.state.standards.fixed.Overseas.CNY, 25);
+  assert.match(doc.querySelector('#fixed-standards-table').textContent, /15\.00 CNY/);
 
   const overseasToggle = both.querySelector('input[data-region="Overseas"]');
   overseasToggle.checked = false;
@@ -374,6 +375,74 @@ test('订阅地点下拉独立控制内地与海外显示和固定预算汇总',
   assert.equal(doc.querySelector('[data-subscription-id="both"]'), null);
   assert.ok(doc.querySelector('[data-subscription-id="overseas"]'));
   assert.deepEqual(JSON.parse(JSON.stringify(app.subscriptionTotals())), { CNY: 20, HKD: 0, USD: 0 });
+  assert.match(doc.querySelector('#fixed-standards-table').textContent, /20\.00 CNY/,
+    '固定预算卡必须跟随当前区域，而不能固定读取 Mainland 汇总');
+  assert.doesNotMatch(doc.querySelector('#fixed-standards-table').textContent, /15\.00 CNY/);
+});
+
+test('Nomad 内外地区金额切换时固定预算 USD 卡跟随区域汇总', async () => {
+  const state = defaultStateFixture();
+  state.optionsByMonth['2026-09'] = {
+    region: 'Mainland', includeTravel: false, travelSelected: null,
+  };
+  state.subscriptionsByMonth['2026-09'] = {
+    items: [
+      subscription('nomad-mainland', {
+        name: 'Nomad 内地', amount: 22,
+        appliesTo: { Mainland: true, Overseas: false },
+      }),
+      subscription('nomad-overseas', {
+        name: 'Nomad 境外', amount: 10,
+        appliesTo: { Mainland: false, Overseas: true },
+      }),
+      subscription('shared', { amount: 9.9 }),
+    ],
+  };
+  const { doc, app } = createApp({ state });
+  await app.init();
+
+  assert.equal(app.state.standards.fixed.Mainland.USD, 31.9);
+  assert.equal(app.state.standards.fixed.Overseas.USD, 19.9);
+  assert.match(doc.querySelector('#fixed-standards-table').textContent, /31\.90 USD/);
+
+  doc.querySelector('#region-seg .seg-btn[data-region="Overseas"]').click();
+  assert.match(doc.querySelector('#fixed-standards-table').textContent, /19\.90 USD/);
+  assert.doesNotMatch(doc.querySelector('#fixed-standards-table').textContent, /31\.90 USD/);
+});
+
+test('默认订阅只按显示副本稳定排序为 CNY、HKD、USD，改币种后重排并保留焦点', async () => {
+  const meta = defaultMetaFixture();
+  meta.default_subscriptions_configured = true;
+  meta.default_subscriptions = [
+    { id: 'usd-a', name: 'USD A', currency: 'USD', cycle: 'monthly', amount: 1, includeByDefault: true },
+    { id: 'cny-a', name: 'CNY A', currency: 'CNY', cycle: 'monthly', amount: 2, includeByDefault: true },
+    { id: 'hkd-a', name: 'HKD A', currency: 'HKD', cycle: 'monthly', amount: 3, includeByDefault: true },
+    { id: 'cny-b', name: 'CNY B', currency: 'CNY', cycle: 'monthly', amount: 4, includeByDefault: true },
+  ];
+  const originalOrder = meta.default_subscriptions.map((item) => item.id);
+  const { doc, app } = createApp({ meta, state: defaultStateFixture() });
+  await app.init();
+  doc.querySelector('#btn-defaults-modal').click();
+
+  const visibleIds = () => doc.querySelectorAll('[data-default-subscription-id]')
+    .map((row) => row.dataset.defaultSubscriptionId);
+  assert.deepEqual(visibleIds(), ['cny-a', 'cny-b', 'hkd-a', 'usd-a']);
+  assert.deepEqual(app.state.defaultsDraft.subscriptions.map((item) => item.id), originalOrder,
+    '打开弹窗和排序不得改写草稿或保存顺序');
+  assert.equal(doc.querySelector('#defaults-modal > .modal > p.lede'), null);
+  assert.doesNotMatch(doc.querySelector('.defaults-subscriptions-section').textContent,
+    /这里只显示仍计入默认的项目/);
+
+  const currency = doc.querySelector(
+    '[data-default-subscription-id="usd-a"] [data-default-subscription-field="currency"]',
+  );
+  currency.value = 'CNY';
+  currency.dispatchEvent({ type: 'change', bubbles: true, target: currency });
+  assert.deepEqual(visibleIds(), ['usd-a', 'cny-a', 'cny-b', 'hkd-a']);
+  const rerendered = doc.querySelector(
+    '[data-default-subscription-id="usd-a"] [data-default-subscription-field="currency"]',
+  );
+  assert.equal(doc.activeElement, rerendered);
 });
 
 test('订阅地点至少保留一个，避免卡片在两个预算区域都不可访问', async () => {
@@ -459,12 +528,23 @@ test('资产条目使用最近一年均值生成总额、现金率、存款率�
 
   app.addAsset('cash');
   let cash = doc.querySelector('#asset-cash-list .asset-row');
+  assert.deepEqual(
+    cash.querySelectorAll('[data-asset-field]').map((node) => node.dataset.assetField),
+    ['name', 'amount', 'currency'],
+    '活期卡片只应显示项目、金额、币种三个字段',
+  );
+  assert.equal(cash.querySelector('.asset-project > span').textContent, '项目');
   const cashAmount = cash.querySelector('input[data-asset-field="amount"]');
   cashAmount.value = '1000';
   cashAmount.dispatchEvent({ type: 'change', bubbles: true, target: cashAmount });
 
   app.addAsset('term');
   let term = doc.querySelector('#asset-term-list .asset-row');
+  assert.deepEqual(
+    term.querySelectorAll('[data-asset-field]').map((node) => node.dataset.assetField),
+    ['name', 'amount', 'currency'],
+    '定期卡片应沿用同一三字段结构',
+  );
   const termCurrency = term.querySelector('select[data-asset-field="currency"]');
   termCurrency.value = 'USD';
   termCurrency.dispatchEvent({ type: 'change', bubbles: true, target: termCurrency });
@@ -481,6 +561,7 @@ test('资产条目使用最近一年均值生成总额、现金率、存款率�
   assert.equal(summary.investment, 14400);
   assert.equal(summary.complete, true);
   assert.match(doc.querySelector('#asset-current-total').textContent, /15,400\.00/);
+  assert.match(doc.querySelector('#asset-base-total').textContent, /20,000\.00/);
   assert.equal(doc.querySelector('#asset-base-progress').textContent, '77.00%');
   assert.equal(doc.querySelector('#asset-cash-rate').textContent, '6.49%');
   assert.equal(doc.querySelector('#asset-deposit-rate').textContent, '100.00%');
@@ -504,6 +585,7 @@ test('资产条目使用最近一年均值生成总额、现金率、存款率�
   const rebased = app.assetSummary();
   assert.equal(rebased.baseTotal, 18120);
   assert.equal(rebased.baseComplete, true);
+  assert.match(doc.querySelector('#asset-base-total').textContent, /18,120\.00/);
   assert.equal(doc.querySelector('#asset-base-progress').textContent, '84.99%');
   assert.match(doc.querySelector('#asset-base-note').textContent, /18,120\.00/);
 
@@ -512,6 +594,14 @@ test('资产条目使用最近一年均值生成总额、现金率、存款率�
   assert.ok(writes.length > 0);
   const payload = writes.at(-1).body.data;
   assert.ok(payload.assetPortfoliosById.current);
+  assert.deepEqual(
+    payload.assetPortfoliosById.current.items.map(({ kind, location, purpose }) => ({ kind, location, purpose })),
+    [
+      { kind: 'cash', location: '深圳', purpose: 'spending' },
+      { kind: 'term', location: '香港', purpose: 'other' },
+    ],
+    '隐藏旧字段只精简界面，保存时仍须兼容保留既有 schema',
+  );
   assert.deepEqual(JSON.parse(JSON.stringify(payload.assetPortfoliosById.current.calculationBase)), {
     CNY: 10000, HKD: 1000, USD: 1000,
   });
@@ -580,6 +670,7 @@ test('外币计算基数缺少最近一年均值时只把相对基数标为待�
   assert.equal(summary.complete, true, '纯 CNY 资产总额仍然完整');
   assert.equal(summary.baseComplete, false);
   assert.equal(summary.total, 100);
+  assert.match(doc.querySelector('#asset-base-total').textContent, /待补 USD 汇率/);
   assert.equal(doc.querySelector('#asset-base-progress').textContent, '待补汇率');
   assert.match(doc.querySelector('#asset-base-note').textContent, /USD 汇率/);
   assert.match(doc.querySelector('#asset-total-note').textContent, /1 个资产条目/);

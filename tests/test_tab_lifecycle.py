@@ -18,15 +18,42 @@ class TabLeaseTests(unittest.TestCase):
             mock.patch.object(lifecycle_service, "_open_tabs", tabs),
             mock.patch.object(lifecycle_service, "_schedule_tab_expiry_check_locked") as schedule,
             mock.patch.object(lifecycle_service, "_cancel_shutdown_timer") as cancel_shutdown,
+            mock.patch.object(lifecycle_service, "_cancel_final_state_retry_locked") as cancel_retry,
             mock.patch.object(lifecycle_service.time, "monotonic", side_effect=[10.0, 16.0]),
         ):
             self.assertEqual(lifecycle_service.api_tabs_register(body), {"open_tabs": 1})
             self.assertEqual(tabs, {"safari-tab": 10.0})
-            self.assertEqual(lifecycle_service.api_tabs_heartbeat(body), {"open_tabs": 1})
+            self.assertEqual(
+                lifecycle_service.api_tabs_heartbeat(body),
+                {"open_tabs": 1, "registered": True},
+            )
             self.assertEqual(tabs, {"safari-tab": 16.0})
 
         self.assertEqual(schedule.call_count, 2)
         self.assertEqual(cancel_shutdown.call_count, 2)
+        self.assertEqual(cancel_retry.call_count, 2)
+
+    def test_late_heartbeat_after_unregister_does_not_resurrect_tab(self):
+        tabs = {"closing-tab": 10.0}
+        body = contracts_service.TabRegisterIn(tab_id="closing-tab")
+        with (
+            mock.patch.object(lifecycle_service, "_open_tabs", tabs),
+            mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
+            mock.patch.object(lifecycle_service, "_cancel_tab_expiry_timer_locked"),
+            mock.patch.object(lifecycle_service, "_schedule_tab_expiry_check_locked") as schedule_expiry,
+            mock.patch.object(lifecycle_service, "_cancel_shutdown_timer") as cancel_shutdown,
+            mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as arm_shutdown,
+        ):
+            self.assertEqual(lifecycle_service.api_tabs_unregister(body), {"open_tabs": 0})
+            self.assertEqual(
+                lifecycle_service.api_tabs_heartbeat(body),
+                {"open_tabs": 0, "registered": False},
+            )
+
+        self.assertEqual(tabs, {})
+        arm_shutdown.assert_called_once_with()
+        cancel_shutdown.assert_not_called()
+        schedule_expiry.assert_not_called()
 
     def test_stale_last_tab_is_expired_and_arms_shutdown(self):
         tabs = {"lost-safari-tab": 0.0}
@@ -65,11 +92,13 @@ class TabLeaseTests(unittest.TestCase):
             mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
             mock.patch.object(lifecycle_service, "_cancel_tab_expiry_timer_locked"),
             mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as arm_shutdown,
+            mock.patch.object(lifecycle_service, "_schedule_final_state_retry_locked") as schedule_retry,
         ):
             with self.assertRaisesRegex(contracts_service.StateSaveError, "服务将保持运行"):
                 lifecycle_service.api_tabs_unregister(body)
         self.assertEqual(tabs, {})
         arm_shutdown.assert_not_called()
+        schedule_retry.assert_not_called()
 
     def test_conflicting_final_entity_is_not_reported_as_saved_or_allowed_to_shutdown(self):
         tabs = {"conflict-tab": 10.0}
@@ -81,6 +110,7 @@ class TabLeaseTests(unittest.TestCase):
             mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
             mock.patch.object(lifecycle_service, "_cancel_tab_expiry_timer_locked"),
             mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as arm_shutdown,
+            mock.patch.object(lifecycle_service, "_schedule_final_state_retry_locked") as schedule_retry,
             mock.patch.object(
                 lifecycle_service.app_state, "save_final_bundle",
                 return_value={"saved": [], "conflicts": ["2026-09"]},
@@ -89,6 +119,59 @@ class TabLeaseTests(unittest.TestCase):
             with self.assertRaisesRegex(contracts_service.StateSaveError, "服务将保持运行"):
                 lifecycle_service.api_tabs_unregister(body)
         self.assertEqual(tabs, {})
+        arm_shutdown.assert_not_called()
+        schedule_retry.assert_called_once_with(body.state)
+
+    def test_final_state_retry_success_arms_shutdown_only_without_new_tabs(self):
+        tabs = {}
+        timer = object()
+        bundle = {"schemaVersion": 2, "months": []}
+        with (
+            mock.patch.object(lifecycle_service, "_open_tabs", tabs),
+            mock.patch.object(lifecycle_service, "_final_state_retry_timer", timer),
+            mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
+            mock.patch.object(
+                lifecycle_service.app_state, "save_final_bundle",
+                return_value={"saved": ["2026-09"], "conflicts": []},
+            ) as save_bundle,
+            mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as arm_shutdown,
+        ):
+            lifecycle_service._retry_final_state(bundle, timer)
+
+        save_bundle.assert_called_once_with(bundle, allow_partial_conflicts=True)
+        arm_shutdown.assert_called_once_with()
+
+    def test_final_state_retry_keeps_server_for_a_real_conflict(self):
+        tabs = {}
+        timer = object()
+        bundle = {"schemaVersion": 2, "months": []}
+        with (
+            mock.patch.object(lifecycle_service, "_open_tabs", tabs),
+            mock.patch.object(lifecycle_service, "_final_state_retry_timer", timer),
+            mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
+            mock.patch.object(
+                lifecycle_service.app_state, "save_final_bundle",
+                return_value={"saved": [], "conflicts": ["2026-09"]},
+            ),
+            mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as arm_shutdown,
+        ):
+            lifecycle_service._retry_final_state(bundle, timer)
+
+        arm_shutdown.assert_not_called()
+
+    def test_new_tab_cancels_started_final_state_retry_before_it_writes(self):
+        tabs = {"new-tab": 20.0}
+        timer = object()
+        bundle = {"schemaVersion": 2, "months": []}
+        with (
+            mock.patch.object(lifecycle_service, "_open_tabs", tabs),
+            mock.patch.object(lifecycle_service, "_final_state_retry_timer", timer),
+            mock.patch.object(lifecycle_service.app_state, "save_final_bundle") as save_bundle,
+            mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as arm_shutdown,
+        ):
+            lifecycle_service._retry_final_state(bundle, timer)
+
+        save_bundle.assert_not_called()
         arm_shutdown.assert_not_called()
 
 

@@ -6,8 +6,8 @@
     "kind": "migrated-v1",
     "defaultsRevision": "c4cb68362673a6dc7286f159502d502234264d016dac9b230076eca53bd8748c"
   },
-  "revision": 1,
-  "updatedAt": "2026-11-05T11:04:14Z",
+  "revision": 12,
+  "updatedAt": "2026-11-06T00:56:51Z",
   "itinerary": {
     "Shenzhen": [
       {
@@ -128,7 +128,6 @@
     },
     "_currency_names": {
       "CNY": "人民币",
-      "CNH": "离岸人民币",
       "HKD": "港币",
       "USD": "美元",
       "TWD": "新台币",
@@ -156,7 +155,7 @@
         "currency": "HKD",
         "cycle": "monthly",
         "amount": 42.0,
-        "included": true,
+        "included": false,
         "includeByDefault": true,
         "appliesTo": {
           "Mainland": true,
@@ -233,16 +232,31 @@
         "name": "网易云音乐",
         "currency": "CNY",
         "cycle": "monthly",
-        "amount": 0.0,
+        "amount": 5.0,
         "included": true,
         "includeByDefault": true,
         "appliesTo": {
           "Mainland": true,
           "Overseas": true
         }
+      },
+      {
+        "id": "sub-28a73568-6c2d-42c8-b035-c6111b72471c",
+        "name": "明日方舟月卡",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 30.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
       }
     ],
-    "retiredIds": []
+    "retiredIds": [
+      "sub-bbfb77ba-1c55-4243-ab18-c040c65ab1b4"
+    ]
   },
   "result": {
     "summary": {
@@ -250,7 +264,7 @@
       "居住区域": "Mainland",
       "可变费用合计(人民币)": 1329.83,
       "固定费用合计(人民币)": 252.91,
-      "额外预算合计(人民币)": 0,
+      "额外预算合计(人民币)": 0.0,
       "总预算(人民币)": 1582.74
     },
     "daily_details": [
@@ -259,17 +273,17 @@
         "type": "可变预算",
         "currency": "CNY",
         "day_count": 24,
-        "daily_standard_local": 30,
-        "variable_cost_local": 720,
-        "variable_cost_rmb": 720
+        "daily_standard_local": 30.0,
+        "variable_cost_local": 720.0,
+        "variable_cost_rmb": 720.0
       },
       {
         "location": "Hong_Kong",
         "type": "可变预算",
         "currency": "HKD",
         "day_count": 1,
-        "daily_standard_local": 150,
-        "variable_cost_local": 150,
+        "daily_standard_local": 150.0,
+        "variable_cost_local": 150.0,
         "variable_cost_rmb": 129.83
       },
       {
@@ -277,44 +291,51 @@
         "type": "可变预算",
         "currency": "CNY",
         "day_count": 6,
-        "daily_standard_local": 80,
-        "variable_cost_local": 480,
-        "variable_cost_rmb": 480
+        "daily_standard_local": 80.0,
+        "variable_cost_local": 480.0,
+        "variable_cost_rmb": 480.0
       }
     ],
     "fixed_details": [
       {
         "location": "Mainland",
         "type": "固定预算",
-        "currency": "USD",
-        "avg_rate": 6.779,
-        "local_cost": 22,
-        "rmb_cost": 149.14
-      },
-      {
-        "location": "Mainland",
-        "type": "固定预算",
         "currency": "CNY",
-        "avg_rate": 1,
-        "local_cost": 64,
-        "rmb_cost": 64
+        "avg_rate": 1.0,
+        "local_cost": 64.0,
+        "rmb_cost": 64.0
       },
       {
         "location": "Mainland",
         "type": "固定预算",
         "currency": "HKD",
         "avg_rate": 0.8646,
-        "local_cost": 46,
+        "local_cost": 46.0,
         "rmb_cost": 39.77
+      },
+      {
+        "location": "Mainland",
+        "type": "固定预算",
+        "currency": "USD",
+        "avg_rate": 6.779,
+        "local_cost": 22.0,
+        "rmb_cost": 149.14
       }
     ],
     "extra_details": [],
     "warnings": [],
     "deduped_entries": 0,
-    "savedAt": "2026/9/28 19:53:59",
+    "rate_source": {
+      "kind": "current_month",
+      "requested_month": "2026-07",
+      "fallback": false
+    },
+    "savedAt": "2026-11-06T00:56:51Z",
     "region": "Mainland",
     "includeTravel": false,
-    "stale": true,
-    "staleReason": "固定预算来源已改为订阅月均汇总"
+    "budgetModel": "subscription-fixed-monthly-equivalent-v2",
+    "stale": false,
+    "inputRevision": 11,
+    "staleReason": null
   }
 }

@@ -6,8 +6,8 @@
     "kind": "migrated-v1",
     "defaultsRevision": "c4cb68362673a6dc7286f159502d502234264d016dac9b230076eca53bd8748c"
   },
-  "revision": 1,
-  "updatedAt": "2026-11-05T11:04:14Z",
+  "revision": 41,
+  "updatedAt": "2026-11-06T01:04:53Z",
   "itinerary": {
     "Shenzhen": [
       {
@@ -126,7 +126,6 @@
     },
     "_currency_names": {
       "CNY": "人民币",
-      "CNH": "离岸人民币",
       "HKD": "港币",
       "USD": "美元",
       "TWD": "新台币",
@@ -153,7 +152,7 @@
         "name": "香港每月话费",
         "currency": "HKD",
         "cycle": "monthly",
-        "amount": 42.0,
+        "amount": 48.0,
         "included": true,
         "includeByDefault": true,
         "appliesTo": {
@@ -231,7 +230,59 @@
         "name": "网易云音乐",
         "currency": "CNY",
         "cycle": "monthly",
-        "amount": 0.0,
+        "amount": 5.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-6b0f2066-6994-4906-b13d-60921a684811",
+        "name": "Token",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 75.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-bc36e4a2-230a-4632-b5ba-aa3babcc9223",
+        "name": "机场订阅",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 15.0,
+        "included": true,
+        "includeByDefault": false,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-38b6c3e1-f21c-4a5d-b525-6272dc35e014",
+        "name": "ChatGPT Pro 订阅",
+        "currency": "HKD",
+        "cycle": "monthly",
+        "amount": 720.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-926474a3-c816-4e27-9dcf-034bb9bf71ed",
+        "name": "Starryblu 星空卡订阅",
+        "currency": "USD",
+        "cycle": "monthly",
+        "amount": 9.9,
         "included": true,
         "includeByDefault": true,
         "appliesTo": {
@@ -240,7 +291,9 @@
         }
       }
     ],
-    "retiredIds": []
+    "retiredIds": [
+      "sub-bbfb77ba-1c55-4243-ab18-c040c65ab1b4"
+    ]
   },
   "result": {
     "summary": {
@@ -248,7 +301,7 @@
       "居住区域": "Overseas",
       "可变费用合计(人民币)": 4021.75,
       "固定费用合计(人民币)": 951.02,
-      "额外预算合计(人民币)": 511.49,
+      "额外预算合计(人民币)": 0,
       "总预算(人民币)": 4972.77
     },
     "daily_details": [
@@ -275,14 +328,6 @@
       {
         "location": "Overseas",
         "type": "固定预算",
-        "currency": "USD",
-        "avg_rate": 6.6885,
-        "local_cost": 19.9,
-        "rmb_cost": 133.1
-      },
-      {
-        "location": "Overseas",
-        "type": "固定预算",
         "currency": "CNY",
         "avg_rate": 1,
         "local_cost": 124,
@@ -293,20 +338,19 @@
         "type": "固定预算",
         "currency": "HKD",
         "avg_rate": 0.8525,
-        "local_cost": 214,
-        "rmb_cost": 182.43
-      }
-    ],
-    "extra_details": [
+        "local_cost": 814,
+        "rmb_cost": 693.92
+      },
       {
-        "location": "Extra",
-        "type": "额外预算",
-        "currency": "HKD",
-        "avg_rate": 0.8525,
-        "local_cost": 600,
-        "rmb_cost": 511.49
+        "location": "Overseas",
+        "type": "固定预算",
+        "currency": "USD",
+        "avg_rate": 6.6885,
+        "local_cost": 19.9,
+        "rmb_cost": 133.1
       }
     ],
+    "extra_details": [],
     "warnings": [],
     "deduped_entries": 0,
     "rate_source": {
@@ -314,10 +358,12 @@
       "requested_month": "2026-10",
       "fallback": false
     },
-    "savedAt": "2026/11/2 10:48:41",
+    "savedAt": "2026-11-06T01:03:48Z",
     "region": "Overseas",
     "includeTravel": false,
+    "budgetModel": "subscription-fixed-monthly-equivalent-v2",
     "stale": true,
-    "staleReason": "固定预算来源已改为订阅月均汇总"
+    "inputRevision": 38,
+    "staleReason": "月份输入已更新，请重新计算"
   }
 }

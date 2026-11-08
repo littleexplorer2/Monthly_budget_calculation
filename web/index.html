@@ -202,15 +202,6 @@
         </section>
 
         <section id="tab-dashboard" class="tab-panel dashboard-panel">
-          <div class="dashboard-heading">
-            <div>
-              <span class="eyebrow">FINANCIAL OVERVIEW</span>
-              <h1>预算数据面板</h1>
-              <p class="lede">集中查看全年预算、预算变化与个人资产结构。</p>
-            </div>
-            <span class="dashboard-badge">数据随预算计算自动更新</span>
-          </div>
-
           <section id="tab-analysis" class="dashboard-block active">
             <div class="view-head compact-head">
               <div>
@@ -272,9 +263,21 @@
               <div class="analysis-toolbar">
                 <div class="filter-group">
                   <span class="filter-label">时间段</span>
-                  <select id="analysis-from" class="ghost-select" aria-label="起始月份"></select>
+                  <input type="hidden" id="analysis-from" value="">
+                  <details class="analysis-range-picker" data-analysis-range="from">
+                    <summary class="ghost-select analysis-range-trigger" aria-label="起始月份">
+                      <span data-analysis-range-label="from">选择月份</span>
+                    </summary>
+                    <div class="analysis-range-options" data-analysis-range-options="from" role="listbox" aria-label="起始月份"></div>
+                  </details>
                   <span class="sep">–</span>
-                  <select id="analysis-to" class="ghost-select" aria-label="结束月份"></select>
+                  <input type="hidden" id="analysis-to" value="">
+                  <details class="analysis-range-picker" data-analysis-range="to">
+                    <summary class="ghost-select analysis-range-trigger" aria-label="结束月份">
+                      <span data-analysis-range-label="to">选择月份</span>
+                    </summary>
+                    <div class="analysis-range-options" data-analysis-range-options="to" role="listbox" aria-label="结束月份"></div>
+                  </details>
                 </div>
                 <div class="filter-group" id="analysis-tags-region">
                   <span class="filter-label">境内 / 境外</span>
@@ -335,6 +338,10 @@
                       <label class="field-stack"><span>HKD</span><input type="number" min="0" step="0.01" value="0" data-asset-base-currency="HKD" aria-label="HKD 计算基数"></label>
                       <label class="field-stack"><span>USD</span><input type="number" min="0" step="0.01" value="0" data-asset-base-currency="USD" aria-label="USD 计算基数"></label>
                     </div>
+                    <div class="asset-base-total" aria-live="polite">
+                      <span>基数折合人民币</span>
+                      <strong id="asset-base-total">约 ¥ 20,000.00</strong>
+                    </div>
                   </div>
                   <div class="asset-rate-readout asset-rate-readout-compact"><span>HKD / CNY</span><strong data-asset-rate-output="HKD">正在获取…</strong></div>
                   <div class="asset-rate-readout asset-rate-readout-compact"><span>USD / CNY</span><strong data-asset-rate-output="USD">正在获取…</strong></div>
@@ -352,19 +359,19 @@
               <article class="sheet asset-section asset-section-cash">
                 <div class="asset-section-title"><span class="asset-section-index">01</span><div><h2>活期存款</h2><p class="sheet-rule">消费与储备账户</p></div></div>
                 <div class="asset-head-actions"><span id="asset-cash-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="cash">＋ 新增活期</button></div>
-                <p class="asset-section-description">按深圳、香港或其它地点记录可随时使用的现金账户。</p>
+                <p class="asset-section-description">记录可随时使用的现金与消费账户。</p>
                 <div id="asset-cash-list" class="asset-list"></div>
               </article>
               <article class="sheet asset-section asset-section-term">
                 <div class="asset-section-title"><span class="asset-section-index">02</span><div><h2>定期存款</h2><p class="sheet-rule">银行定期本金</p></div></div>
                 <div class="asset-head-actions"><span id="asset-term-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="term">＋ 新增定期</button></div>
-                <p class="asset-section-description">记录银行、币种与本金，和投资类资产分开统计。</p>
+                <p class="asset-section-description">记录各币种定期本金，和投资类资产分开统计。</p>
                 <div id="asset-term-list" class="asset-list"></div>
               </article>
               <article class="sheet asset-section asset-section-investment">
                 <div class="asset-section-title"><span class="asset-section-index">03</span><div><h2>投资</h2><p class="sheet-rule">基金与其它投资</p></div></div>
                 <div class="asset-head-actions"><span id="asset-investment-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="investment">＋ 新增投资</button></div>
-                <p class="asset-section-description">为定投、基金或其它投资预留；暂不使用时可保持为空。</p>
+                <p class="asset-section-description">记录基金或其它投资；暂不使用时可保持为空。</p>
                 <div id="asset-investment-list" class="asset-list"></div>
               </article>
             </div>
@@ -414,8 +421,6 @@
           <button type="button" id="btn-defaults-close" class="period-btn" title="关闭">✕</button>
         </div>
       </div>
-      <p class="lede">这里的修改只写入服务器 <code>data/defaults.json</code>，供之后的新月份使用。
-        点「保存默认配置」后才生效，<strong>不会改动当前月份与已保存的历史月份</strong>。</p>
       <div class="defaults-scope">
         <label class="switch-inline">
           <input type="checkbox" id="chk-defaults-show-all">
@@ -453,7 +458,7 @@
         <h3>数据管理</h3>
         <button type="button" id="btn-data-close" class="period-btn" title="关闭">✕</button>
       </div>
-      <p class="lede">行程、订阅、资产、预算标准与计算结果只保存在本机项目 data/ 目录。这里会列出不可变备份：v2 快照经再次确认后可整库恢复，旧 v1 快照仅供使用对应旧版本人工回滚。程序不会自动上传任何用户数据。</p>
+      <p class="lede">行程、订阅、资产、预算标准与计算结果只保存在本机项目 data/ 目录。程序在稳定状态只保留最新一份经校验的完整 v2 备份；恢复仍须再次确认。程序不会自动上传任何用户数据。</p>
       <div id="data-modal-list" class="data-list"></div>
       <p id="data-upload-status" class="data-upload-status">显式确认的上传包含 data/global.json、data/months/*.json 与 data/defaults.json；不包含 data/rates/ 或本机迁移归档，需要预先配置远程仓库和 Git 登录。</p>
       <div class="modal-foot">

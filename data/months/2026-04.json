@@ -6,8 +6,8 @@
     "kind": "migrated-v1",
     "defaultsRevision": "c4cb68362673a6dc7286f159502d502234264d016dac9b230076eca53bd8748c"
   },
-  "revision": 1,
-  "updatedAt": "2026-11-05T11:04:14Z",
+  "revision": 5,
+  "updatedAt": "2026-11-06T00:52:38Z",
   "itinerary": {
     "Hong_Kong": [
       {
@@ -251,7 +251,7 @@
       "居住区域": "Overseas",
       "可变费用合计(人民币)": 4860.16,
       "固定费用合计(人民币)": 395.13,
-      "额外预算合计(人民币)": 0,
+      "额外预算合计(人民币)": 0.0,
       "总预算(人民币)": 5255.29
     },
     "daily_details": [
@@ -260,8 +260,8 @@
         "type": "可变预算",
         "currency": "HKD",
         "day_count": 21,
-        "daily_standard_local": 150,
-        "variable_cost_local": 3150,
+        "daily_standard_local": 150.0,
+        "variable_cost_local": 3150.0,
         "variable_cost_rmb": 2746.77
       },
       {
@@ -269,17 +269,17 @@
         "type": "可变预算",
         "currency": "CNY",
         "day_count": 3,
-        "daily_standard_local": 80,
-        "variable_cost_local": 240,
-        "variable_cost_rmb": 240
+        "daily_standard_local": 80.0,
+        "variable_cost_local": 240.0,
+        "variable_cost_rmb": 240.0
       },
       {
         "location": "Taipei",
         "type": "旅居每日预算",
         "currency": "TWD",
         "day_count": 6,
-        "daily_standard_local": 1450,
-        "variable_cost_local": 8700,
+        "daily_standard_local": 1450.0,
+        "variable_cost_local": 8700.0,
         "variable_cost_rmb": 1873.4
       }
     ],
@@ -287,44 +287,50 @@
       {
         "location": "Overseas",
         "type": "固定预算",
-        "currency": "USD",
-        "avg_rate": 6.8403,
-        "local_cost": 10,
-        "rmb_cost": 68.4
-      },
-      {
-        "location": "Overseas",
-        "type": "固定预算",
         "currency": "CNY",
-        "avg_rate": 1,
-        "local_cost": 34,
-        "rmb_cost": 34
+        "avg_rate": 1.0,
+        "local_cost": 34.0,
+        "rmb_cost": 34.0
       },
       {
         "location": "Overseas",
         "type": "固定预算",
         "currency": "HKD",
         "avg_rate": 0.8733,
-        "local_cost": 88,
+        "local_cost": 88.0,
         "rmb_cost": 76.85
+      },
+      {
+        "location": "Overseas",
+        "type": "固定预算",
+        "currency": "USD",
+        "avg_rate": 6.8403,
+        "local_cost": 10.0,
+        "rmb_cost": 68.4
       },
       {
         "location": "Taipei",
         "type": "旅居一次性费用",
         "currency": "TWD",
         "avg_rate": 0.2159,
-        "local_cost": 1000,
+        "local_cost": 1000.0,
         "rmb_cost": 215.88
       }
     ],
     "extra_details": [],
     "warnings": [],
     "deduped_entries": 0,
-    "savedAt": "2026/9/28 19:52:11",
+    "rate_source": {
+      "kind": "current_month",
+      "requested_month": "2026-04",
+      "fallback": false
+    },
+    "savedAt": "2026-11-06T00:52:38Z",
     "region": "Overseas",
     "includeTravel": true,
-    "stale": true,
-    "staleReason": "固定预算来源已改为订阅月均汇总",
-    "staleAt": "2026-11-05T11:04:09.835Z"
+    "budgetModel": "subscription-fixed-monthly-equivalent-v2",
+    "stale": false,
+    "inputRevision": 4,
+    "staleReason": null
   }
 }

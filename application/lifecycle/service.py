@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import threading
 import time
@@ -31,6 +32,10 @@ _TAB_LEASE_SECONDS = 300.0
 
 
 
+_FINAL_STATE_RETRY_SECONDS = 0.5
+
+
+
 _tabs_lock = threading.Lock()
 
 
@@ -47,11 +52,67 @@ _tab_expiry_timer: threading.Timer | None = None
 
 
 
+_final_state_retry_timer: threading.Timer | None = None
+
+
+
 def _cancel_shutdown_timer() -> None:
     global _shutdown_timer
     if _shutdown_timer is not None:
         _shutdown_timer.cancel()
         _shutdown_timer = None
+
+
+
+def _cancel_final_state_retry_locked() -> None:
+    """取消关闭状态重试；调用方必须持有 _tabs_lock。"""
+    global _final_state_retry_timer
+    if _final_state_retry_timer is not None:
+        _final_state_retry_timer.cancel()
+        _final_state_retry_timer = None
+
+
+
+def _retry_final_state(bundle: dict, timer: threading.Timer | None = None) -> None:
+    """最后一个标签页关闭后，重试一次可能仍在途的最终写入。"""
+    global _final_state_retry_timer
+    with _tabs_lock:
+        # 旧计时器即使已开始执行，也不得在新页面注册后继续写入或触发退出。
+        if timer is not None and _final_state_retry_timer is not timer:
+            return
+        if timer is None or _final_state_retry_timer is timer:
+            _final_state_retry_timer = None
+        if _open_tabs or not AUTO_SHUTDOWN_ENABLED:
+            return
+        try:
+            saved = app_state.save_final_bundle(bundle, allow_partial_conflicts=True)
+        except Exception:
+            logger.exception("关闭页面最终状态重试失败；服务继续运行以避免数据丢失")
+            return
+        if saved["conflicts"]:
+            logger.warning(
+                "关闭页面最终状态重试仍有冲突，服务继续运行：%s",
+                ", ".join(saved["conflicts"]),
+            )
+            return
+        logger.info("关闭页面最终状态重试已完成，准备停止服务。")
+        _arm_shutdown_timer()
+
+
+
+def _schedule_final_state_retry_locked(bundle: dict) -> None:
+    """安排一次短延迟重试；调用方必须持有 _tabs_lock。"""
+    global _final_state_retry_timer
+    _cancel_final_state_retry_locked()
+    frozen_bundle = copy.deepcopy(bundle)
+    timer: threading.Timer
+    timer = threading.Timer(
+        _FINAL_STATE_RETRY_SECONDS,
+        lambda: _retry_final_state(frozen_bundle, timer),
+    )
+    timer.daemon = True
+    _final_state_retry_timer = timer
+    timer.start()
 
 
 
@@ -91,7 +152,10 @@ def _finish_shutdown() -> bool:
     except Exception:
         logger.exception("退出备份失败；为避免无备份退出，服务将继续运行")
         return False
-    logger.info("退出备份已创建：%s", backup_path)
+    if backup_path is None:
+        logger.info("当前没有完整 v2 状态；保留已有最新恢复点并退出")
+    else:
+        logger.info("最新退出备份已创建并执行单份保留：%s", backup_path)
     os._exit(0)
     return True
 
@@ -143,6 +207,7 @@ def api_tabs_register(body: app_contracts.TabRegisterIn):
     with _tabs_lock:
         _open_tabs[body.tab_id] = time.monotonic()
         _cancel_shutdown_timer()
+        _cancel_final_state_retry_locked()
         _schedule_tab_expiry_check_locked()
         count = len(_open_tabs)
     return {"open_tabs": count}
@@ -150,13 +215,16 @@ def api_tabs_register(body: app_contracts.TabRegisterIn):
 
 
 def api_tabs_heartbeat(body: app_contracts.TabRegisterIn):
-    """刷新标签页租约；即使首次注册请求丢失，也把本标签页补登记。"""
+    """只刷新已注册标签页；迟到的关闭前心跳不得把标签页复活。"""
     with _tabs_lock:
-        _open_tabs[body.tab_id] = time.monotonic()
-        _cancel_shutdown_timer()
-        _schedule_tab_expiry_check_locked()
+        registered = body.tab_id in _open_tabs
+        if registered:
+            _open_tabs[body.tab_id] = time.monotonic()
+            _cancel_shutdown_timer()
+            _cancel_final_state_retry_locked()
+            _schedule_tab_expiry_check_locked()
         count = len(_open_tabs)
-    return {"open_tabs": count}
+    return {"open_tabs": count, "registered": registered}
 
 
 
@@ -165,24 +233,34 @@ def api_tabs_unregister(body: app_contracts.TabRegisterIn):
     # 超过浏览器 sendBeacon/fetch keepalive 限额时，页面只能留下本机镜像并
     # 发送轻量注销。此时保持服务运行，避免把尚未同步的修改误当成已保存。
     state_saved = not body.state_omitted
+    retry_bundle = None
     if isinstance(body.state, dict) and body.state:
         try:
             saved = app_state.save_final_bundle(body.state, allow_partial_conflicts=True)
             if saved["conflicts"]:
                 logger.warning("关闭页面时忽略冲突实体：%s", ", ".join(saved["conflicts"]))
                 state_saved = False
+                if not body.state_omitted:
+                    retry_bundle = body.state
         except Exception:
             state_saved = False
             logger.exception("关闭页面前保存行程失败")
+            if not body.state_omitted:
+                retry_bundle = body.state
     with _tabs_lock:
         _open_tabs.pop(body.tab_id, None)
         count = len(_open_tabs)
         if count == 0:
             _cancel_tab_expiry_timer_locked()
             if AUTO_SHUTDOWN_ENABLED and state_saved:
+                _cancel_final_state_retry_locked()
                 _arm_shutdown_timer()
+            elif AUTO_SHUTDOWN_ENABLED and retry_bundle is not None:
+                logger.info("关闭页面最终状态尚未落盘，将在短延迟后重试一次。")
+                _schedule_final_state_retry_locked(retry_bundle)
         else:
             _cancel_shutdown_timer()
+            _cancel_final_state_retry_locked()
     if not state_saved:
         raise app_contracts.StateSaveError(
             "关闭前状态未能完整传输，服务将保持运行以避免数据丢失"

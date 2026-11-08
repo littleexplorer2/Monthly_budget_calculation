@@ -20,6 +20,7 @@
         const months = new Set(Object.keys(state.monthsByKey || {}));
         let rateMonths = [];
         let backups = [];
+        let backupRetention = null;
         try {
           const data = await apiModule.api('/api/data/rates', { timeout: 10000 });
           rateMonths = (data && data.months) || [];
@@ -28,6 +29,7 @@
         try {
           const catalog = await apiModule.api('/api/backups', { timeout: 10000 });
           backups = Array.isArray(catalog && catalog.backups) ? catalog.backups : [];
+          backupRetention = catalog && catalog.retention || null;
           currentBackupToken = catalog && catalog.currentToken || null;
         } catch (_) {
           currentBackupToken = null;
@@ -44,7 +46,10 @@
           listBox.innerHTML = '<p class="empty">暂无已保存的数据</p>';
           return;
         }
-        const backupHtml = `<div class="data-section-title">不可变备份</div>${backups.length
+        const retentionNote = backupRetention && backupRetention.cleanupPending
+          ? '<p class="footnote is-warning">最新完整备份已保留；另有无法自动删除的旧、损坏或未知目录，请查看下列状态。</p>'
+          : (backups.length ? '<p class="footnote">稳定状态自动只保留最新一份完整备份。</p>' : '');
+        const backupHtml = `<div class="data-section-title">最新完整备份</div>${retentionNote}${backups.length
           ? backups.map((backup) => {
             const created = backup.createdAt ? String(backup.createdAt).replace('T', ' ') : '时间未知';
             const summary = backup.restorable

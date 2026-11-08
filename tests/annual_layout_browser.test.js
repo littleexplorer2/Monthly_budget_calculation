@@ -298,8 +298,13 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
         .map((node) => { const r = node.getBoundingClientRect(); return { left:r.left, right:r.right, top:r.top, width:r.width }; });
       const option = document.querySelector('#subscription-list select option');
       const optionStyle = option ? getComputedStyle(option) : null;
+      const rows = [...document.querySelectorAll('#subscription-list .subscription-row')];
       return {
         cards,
+        rowRadii: rows.map((node) => Number.parseFloat(getComputedStyle(node).borderRadius)),
+        rowBorders: rows.map((node) => Number.parseFloat(getComputedStyle(node).borderTopWidth)),
+        listGaps: [...document.querySelectorAll('#subscription-list .subscription-currency-list')]
+          .map((node) => Number.parseFloat(getComputedStyle(node).rowGap)),
         ledeCount: document.querySelectorAll('#tab-subscriptions > .view-head .lede').length,
         toggleTexts: [...document.querySelectorAll('#subscription-list .subscription-toggle span')]
           .slice(0, 2).map((node) => node.textContent),
@@ -325,6 +330,11 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     assert.equal(subscriptions.currencySelectors, 0);
     assert.equal(subscriptions.regionPickers, 3);
     assert.deepEqual(subscriptions.regionLabels, ['对内地预算使用', '对海外预算使用']);
+    assert.ok(subscriptions.rowRadii.every((value) => value >= 8),
+      `订阅项目应显示为独立圆角卡片：${JSON.stringify(subscriptions.rowRadii)}`);
+    assert.ok(subscriptions.rowBorders.every((value) => value >= 1));
+    assert.ok(subscriptions.listGaps.every((value) => value >= 6),
+      `订阅项目之间应保留可见间距：${JSON.stringify(subscriptions.listGaps)}`);
     assert.ok(subscriptions.cards.every((card) => Math.abs(card.top - subscriptions.cards[0].top) <= 2),
       `桌面端 CNY / HKD / USD 订阅应并排：${JSON.stringify(subscriptions.cards)}`);
     assert.ok(subscriptions.cards[0].right < subscriptions.cards[1].left
@@ -381,12 +391,18 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       const nav = document.querySelector('.dashboard-nav').getBoundingClientRect();
       const order = [...document.querySelectorAll('.dashboard-nav-item')]
         .map((node) => node.dataset.dashboardTab);
-      return { barCenter: (bar.left + bar.right) / 2, navCenter: (nav.left + nav.right) / 2, order };
+      return {
+        barCenter: (bar.left + bar.right) / 2,
+        navCenter: (nav.left + nav.right) / 2,
+        order,
+        headingPresent: !!document.querySelector('.dashboard-heading'),
+      };
     })()`);
     assert.ok(Math.abs(dashboardNavigation.barCenter - dashboardNavigation.navCenter) <= 2,
       '统计面板子分区导航应位于上下文栏中间');
     assert.deepEqual(dashboardNavigation.order, ['analysis', 'assets'],
       '数据面板只保留年度总览与资产管理');
+    assert.equal(dashboardNavigation.headingPresent, false, '数据面板通用页头应按批注删除');
 
     const desktop = await cdp.evaluate(`(() => {
       const annual = document.querySelector('.annual-budget-card').getBoundingClientRect();
@@ -484,11 +500,16 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       kpiCards: [...document.querySelectorAll('.asset-kpi-card')].map((node) => {
         const r = node.getBoundingClientRect(); return { left:r.left, right:r.right, top:r.top, width:r.width };
       }),
+      kpiValueGaps: [...document.querySelectorAll('.asset-kpi-values')].map((node) => {
+        const items = [...node.children].map((child) => child.getBoundingClientRect());
+        return items.slice(1).map((item, index) => item.left - items[index].right);
+      }),
       kpiAreaRight: document.querySelector('.asset-kpis').getBoundingClientRect().right,
       placeholders: document.querySelectorAll('.asset-kpi-placeholder').length,
       baseInputs: [...document.querySelectorAll('[data-asset-base-currency]')]
         .map((node) => ({ currency: node.dataset.assetBaseCurrency, value: node.value })),
       baseProgress: document.querySelector('#asset-base-progress').textContent,
+      baseTotal: document.querySelector('#asset-base-total').textContent,
       rateCardWidths: [...document.querySelectorAll('.asset-rate-readout')]
         .map((node) => node.getBoundingClientRect().width),
       allocationCurrencies: [...document.querySelectorAll('.allocation-segment')]
@@ -506,6 +527,26 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
         const r = node.getBoundingClientRect();
         return { left: r.left, right: r.right, top: r.top, width: r.width };
       }),
+      assetRowRadii: [...document.querySelectorAll('.asset-row')]
+        .map((node) => Number.parseFloat(getComputedStyle(node).borderRadius)),
+      assetRowBorders: [...document.querySelectorAll('.asset-row')]
+        .map((node) => Number.parseFloat(getComputedStyle(node).borderTopWidth)),
+      assetListGaps: [...document.querySelectorAll('.asset-list')]
+        .map((node) => Number.parseFloat(getComputedStyle(node).rowGap)),
+      assetRows: [...document.querySelectorAll('.asset-row')].map((node) => {
+        const project = node.querySelector('[data-asset-field="name"]').getBoundingClientRect();
+        const amount = node.querySelector('[data-asset-field="amount"]').getBoundingClientRect();
+        const currency = node.querySelector('[data-asset-field="currency"]').getBoundingClientRect();
+        return {
+          fields: [...node.querySelectorAll('[data-asset-field]')].map((field) => field.dataset.assetField),
+          project: { top: project.top, bottom: project.bottom },
+          amount: { left: amount.left, right: amount.right, top: amount.top, width: amount.width },
+          currency: { left: currency.left, right: currency.right, top: currency.top, width: currency.width },
+        };
+      }),
+      removedAssetControls: document.querySelectorAll(
+        '[data-asset-field="kind"], [data-asset-field="location"], [data-asset-field="purpose"]',
+      ).length,
       clientWidth: document.documentElement.clientWidth,
       htmlScrollWidth: document.documentElement.scrollWidth,
       bodyScrollWidth: document.body.scrollWidth,
@@ -520,6 +561,7 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       { currency: 'USD', value: '1000' },
     ]);
     assert.equal(assets.baseProgress, '50.33%');
+    assert.match(assets.baseTotal, /18,120\.00/);
     assert.ok(assets.rateCardWidths.every((width) => width <= 130),
       `右侧只读汇率卡应保持紧凑：${JSON.stringify(assets.rateCardWidths)}`);
     assert.deepEqual(assets.allocationCurrencies, ['CNY', 'HKD', 'USD']);
@@ -532,10 +574,25 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     assert.equal(assets.depositRate, '89.91%');
     assert.ok(assets.kpiCards[0].right < assets.kpiCards[1].left,
       `两张组合指标卡应并排：${JSON.stringify(assets.kpiCards)}`);
+    assert.ok(assets.kpiValueGaps.flat().every((value) => value >= 6 && value <= 20),
+      `指标值之间应使用紧凑间距：${JSON.stringify(assets.kpiValueGaps)}`);
     assert.ok(assets.kpiAreaRight - assets.kpiCards[1].right >= 120,
       `指标卡右侧应保留整行空白，不应在卡片内部制造占位：${JSON.stringify(assets.kpiCards)}`);
     assert.equal(assets.addButtons, 3);
     assert.equal(assets.sections.length, 3);
+    assert.ok(assets.assetRowRadii.every((value) => value >= 8),
+      `资产条目应显示为独立圆角卡片：${JSON.stringify(assets.assetRowRadii)}`);
+    assert.ok(assets.assetRowBorders.every((value) => value >= 1));
+    assert.ok(assets.assetListGaps.every((value) => value >= 6),
+      `资产条目之间应保留可见间距：${JSON.stringify(assets.assetListGaps)}`);
+    assert.equal(assets.removedAssetControls, 0);
+    assert.ok(assets.assetRows.every((row) => (
+      JSON.stringify(row.fields) === JSON.stringify(['name', 'amount', 'currency'])
+      && row.project.bottom < row.amount.top
+      && Math.abs(row.amount.top - row.currency.top) <= 2
+      && row.amount.right < row.currency.left
+      && row.amount.width < row.currency.width
+    )), `资产卡片应只有两行三字段，且金额在较宽币种左侧：${JSON.stringify(assets.assetRows)}`);
     assert.ok(assets.sections.every((section) => Math.abs(section.top - assets.sections[0].top) <= 2),
       `桌面端三个资产板块应等高起排：${JSON.stringify(assets.sections)}`);
     assert.ok(assets.sections[0].right < assets.sections[1].left && assets.sections[1].right < assets.sections[2].left,
@@ -545,6 +602,40 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     assert.ok(assets.bodyScrollWidth <= assets.clientWidth + 1,
       `资产管理页 body 不得产生水平溢出：${JSON.stringify(assets)}`);
 
+    await cdp.call('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+    });
+    await sleep(120);
+    const mobileAssets = await cdp.evaluate(`(() => ({
+      rows: [...document.querySelectorAll('.asset-row')].map((node) => {
+        const project = node.querySelector('[data-asset-field="name"]').getBoundingClientRect();
+        const amount = node.querySelector('[data-asset-field="amount"]').getBoundingClientRect();
+        const currency = node.querySelector('[data-asset-field="currency"]').getBoundingClientRect();
+        return {
+          project: { bottom: project.bottom },
+          amount: { left: amount.left, right: amount.right, top: amount.top, width: amount.width },
+          currency: { left: currency.left, top: currency.top, width: currency.width },
+        };
+      }),
+      clientWidth: document.documentElement.clientWidth,
+      htmlScrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+    }))()`);
+    assert.ok(mobileAssets.rows.every((row) => (
+      row.project.bottom < row.amount.top
+      && Math.abs(row.amount.top - row.currency.top) <= 2
+      && row.amount.right < row.currency.left
+      && row.amount.width < row.currency.width
+    )), `窄屏资产卡片仍应保持项目一行、金额与币种一行：${JSON.stringify(mobileAssets.rows)}`);
+    assert.ok(mobileAssets.htmlScrollWidth <= mobileAssets.clientWidth + 1,
+      `窄屏资产管理页不得产生页面级水平溢出：${JSON.stringify(mobileAssets)}`);
+    assert.ok(mobileAssets.bodyScrollWidth <= mobileAssets.clientWidth + 1,
+      `窄屏资产管理页 body 不得产生水平溢出：${JSON.stringify(mobileAssets)}`);
+
+    await cdp.call('Emulation.setDeviceMetricsOverride', {
+      width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
+    });
+    await sleep(120);
     await cdp.evaluate(`window.scrollTo(0, document.documentElement.scrollHeight)`);
     await sleep(100);
     const stickyHeader = await cdp.evaluate(`(() => {

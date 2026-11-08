@@ -1,15 +1,17 @@
-"""只追加数据备份、目录校验与显式恢复输入的公开入口。"""
+"""最新完整数据备份、保留策略与显式恢复输入的公开入口。"""
 
 from .service import (
     BACKUP_DATA_FILES,
     BACKUP_FORMAT_VERSION,
     create_data_backup,
     current_data_token,
+    enforce_backup_retention,
     list_data_backups,
     load_restore_snapshot,
 )
 
 __all__ = [
     "BACKUP_DATA_FILES", "BACKUP_FORMAT_VERSION", "create_data_backup",
-    "current_data_token", "list_data_backups", "load_restore_snapshot",
+    "current_data_token", "enforce_backup_retention", "list_data_backups",
+    "load_restore_snapshot",
 ]

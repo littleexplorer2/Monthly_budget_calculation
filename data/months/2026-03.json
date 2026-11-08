@@ -6,8 +6,8 @@
     "kind": "migrated-v1",
     "defaultsRevision": "c4cb68362673a6dc7286f159502d502234264d016dac9b230076eca53bd8748c"
   },
-  "revision": 1,
-  "updatedAt": "2026-11-05T11:04:14Z",
+  "revision": 2,
+  "updatedAt": "2026-11-06T00:52:06Z",
   "itinerary": {
     "Shanghai": [
       {
@@ -259,7 +259,7 @@
       "居住区域": "Overseas",
       "可变费用合计(人民币)": 3955.38,
       "固定费用合计(人民币)": 380.43,
-      "额外预算合计(人民币)": 0,
+      "额外预算合计(人民币)": 0.0,
       "总预算(人民币)": 4335.81
     },
     "daily_details": [
@@ -268,8 +268,8 @@
         "type": "可变预算",
         "currency": "HKD",
         "day_count": 21,
-        "daily_standard_local": 150,
-        "variable_cost_local": 3150,
+        "daily_standard_local": 150.0,
+        "variable_cost_local": 3150.0,
         "variable_cost_rmb": 2775.38
       },
       {
@@ -277,18 +277,18 @@
         "type": "可变预算",
         "currency": "CNY",
         "day_count": 6,
-        "daily_standard_local": 80,
-        "variable_cost_local": 480,
-        "variable_cost_rmb": 480
+        "daily_standard_local": 80.0,
+        "variable_cost_local": 480.0,
+        "variable_cost_rmb": 480.0
       },
       {
         "location": "Shanghai",
         "type": "旅居每日预算",
         "currency": "CNY",
         "day_count": 4,
-        "daily_standard_local": 175,
-        "variable_cost_local": 700,
-        "variable_cost_rmb": 700
+        "daily_standard_local": 175.0,
+        "variable_cost_local": 700.0,
+        "variable_cost_rmb": 700.0
       }
     ],
     "fixed_details": [
@@ -296,16 +296,16 @@
         "location": "Overseas",
         "type": "固定预算",
         "currency": "CNY",
-        "avg_rate": 1,
-        "local_cost": 34,
-        "rmb_cost": 34
+        "avg_rate": 1.0,
+        "local_cost": 34.0,
+        "rmb_cost": 34.0
       },
       {
         "location": "Overseas",
         "type": "固定预算",
         "currency": "HKD",
         "avg_rate": 0.8807,
-        "local_cost": 88,
+        "local_cost": 88.0,
         "rmb_cost": 77.5
       },
       {
@@ -313,16 +313,16 @@
         "type": "固定预算",
         "currency": "USD",
         "avg_rate": 6.8924,
-        "local_cost": 10,
+        "local_cost": 10.0,
         "rmb_cost": 68.92
       },
       {
         "location": "Shanghai",
         "type": "旅居一次性费用",
         "currency": "CNY",
-        "avg_rate": 1,
-        "local_cost": 200,
-        "rmb_cost": 200
+        "avg_rate": 1.0,
+        "local_cost": 200.0,
+        "rmb_cost": 200.0
       }
     ],
     "extra_details": [],
@@ -333,10 +333,12 @@
       "requested_month": "2026-03",
       "fallback": false
     },
-    "savedAt": "2026/11/5 19:03:21",
+    "savedAt": "2026-11-06T00:52:06Z",
     "region": "Overseas",
     "includeTravel": true,
     "budgetModel": "subscription-fixed-monthly-equivalent-v2",
-    "stale": false
+    "stale": false,
+    "inputRevision": 1,
+    "staleReason": null
   }
 }
