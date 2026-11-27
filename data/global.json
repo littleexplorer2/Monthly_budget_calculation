@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
-  "revision": 32,
-  "updatedAt": "2026-11-08T08:50:47Z",
+  "revision": 50,
+  "updatedAt": "2026-11-26T04:05:28Z",
   "selectedMonth": "2026-11",
   "annualBudgetsByYear": {
     "2026": {
-      "CNY": 29000.0,
+      "CNY": 36703.1,
       "HKD": 2000.0,
       "USD": 0.0
     }
@@ -13,54 +13,54 @@
   "annualResultsByYear": {
     "2026": {
       "summary": {
-        "全年预算合计(人民币)": 30738.08
+        "全年预算合计(人民币)": 38439.1
       },
       "details": [
         {
           "currency": "CNY",
-          "amount": 29000,
+          "amount": 36703.1,
           "average_rate": 1,
-          "cny_amount": 29000,
+          "cny_amount": 36703.1,
           "observation_count": 1,
-          "first_date": "2026-11-07",
-          "last_date": "2026-11-07"
+          "first_date": "2026-11-25",
+          "last_date": "2026-11-25"
         },
         {
           "currency": "HKD",
           "amount": 2000,
-          "average_rate": 0.8690418182994446,
-          "cny_amount": 1738.08,
-          "observation_count": 221,
+          "average_rate": 0.8679995549540235,
+          "cny_amount": 1736,
+          "observation_count": 234,
           "first_date": "2026-01-02",
-          "last_date": "2026-11-06"
+          "last_date": "2026-11-25"
         },
         {
           "currency": "USD",
           "amount": 0,
-          "average_rate": 6.80610314969024,
+          "average_rate": 6.798499985637828,
           "cny_amount": 0,
-          "observation_count": 221,
+          "observation_count": 234,
           "first_date": "2026-01-02",
-          "last_date": "2026-11-06"
+          "last_date": "2026-11-25"
         }
       ],
       "year": 2026,
       "start_date": "2026-01-01",
-      "requested_through": "2026-11-07",
-      "observed_through": "2026-11-06",
+      "requested_through": "2026-11-25",
+      "observed_through": "2026-11-25",
       "source": "Yahoo Finance",
       "price_field": "Close",
       "non_trading_days": "excluded",
       "errors": {},
-      "calculatedAt": "2026/11/8 16:50:47"
+      "calculatedAt": "2026/11/26 12:05:28"
     }
   },
   "assetPortfoliosById": {
     "current": {
       "calculationBase": {
-        "CNY": 2000.0,
-        "HKD": 6000.0,
-        "USD": 2000.0
+        "CNY": 5000.0,
+        "HKD": 10000.0,
+        "USD": 2200.0
       },
       "rates": {
         "CNY": 1.0,
@@ -75,7 +75,7 @@
           "name": "内地消费存款",
           "purpose": "spending",
           "currency": "CNY",
-          "amount": 2000.0
+          "amount": 8613.05
         },
         {
           "id": "asset-63365660-1c8d-4050-b5b4-c38cd67933ed",
@@ -84,7 +84,7 @@
           "name": "香港美元定存",
           "purpose": "other",
           "currency": "USD",
-          "amount": 2000.0
+          "amount": 2342.84
         },
         {
           "id": "asset-491c7271-158f-4cc7-9b6f-78d8b2567fd5",
@@ -93,7 +93,7 @@
           "name": "香港消费存款",
           "purpose": "spending",
           "currency": "HKD",
-          "amount": 6000.0
+          "amount": 1444.45
         }
       ]
     }
