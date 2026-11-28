@@ -1,5 +1,5 @@
-/* HTTP 请求、超时及中文错误边界。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* HTTP requests, timeouts, and user-facing errors.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -8,7 +8,7 @@
     create({  }, service = {}) {
 
       /* --------------------------------------------------------------------------
-       * API 封装（统一错误处理与超时）
+       * Shared API error and timeout handling
        * ------------------------------------------------------------------------ */
       async function api(path, options = {}) {
         const controller = new AbortController();
@@ -22,9 +22,9 @@
             signal: controller.signal,
           });
           let data = null;
-          try { data = await resp.json(); } catch (_) { /* 非 JSON 响应 */ }
+          try { data = await resp.json(); } catch (_) { /* Response has no JSON body */ }
           if (!resp.ok) {
-            const msg = (data && data.error && data.error.message) || `请求失败（HTTP ${resp.status}）`;
+            const msg = (data && data.error && data.error.message) || `Request failed (HTTP ${resp.status})`;
             const error = new Error(msg);
             error.code = data && data.error && data.error.code;
             error.status = resp.status;
@@ -32,7 +32,7 @@
           }
           return data;
         } catch (err) {
-          if (err.name === 'AbortError') throw new Error('请求超时，请稍后重试');
+          if (err.name === 'AbortError') throw new Error('The request timed out. Try again shortly.');
           throw err;
         } finally {
           clearTimeout(timer);

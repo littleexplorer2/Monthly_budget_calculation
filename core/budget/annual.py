@@ -1,35 +1,35 @@
-"""年度预算计算：各币种全年金额乘以该币种平均 Close。"""
+"""Annual budget calculation using each currency's average Close and annual amount."""
 
 import math
 import re
 
 from core.standards import validate_amount
 
-def normalize_annual_amounts(amounts, *, path="全年预算"):
+def normalize_annual_amounts(amounts, *, path="Annual budget"):
     if not isinstance(amounts, dict):
-        raise ValueError("全年预算金额必须是「币种: 金额」对象")
+        raise ValueError("Annual budget amounts must be an object mapping currency codes to amounts")
 
     normalized_amounts = {}
     for raw_currency, raw_amount in amounts.items():
         currency = str(raw_currency).strip().upper()
         if not re.fullmatch(r"[A-Z]{2,6}", currency):
-            raise ValueError(f"全年预算币种代码无效：{raw_currency}")
+            raise ValueError(f"Invalid annual budget currency code {raw_currency}")
         if currency in normalized_amounts:
-            raise ValueError(f"全年预算币种重复：{currency}")
+            raise ValueError(f"Duplicate annual budget currency {currency}")
         validate_amount(raw_amount, f"{path}.{currency}")
         normalized_amounts[currency] = float(raw_amount)
     return normalized_amounts
 
 
 def calculate_annual_budget(amounts, average_rates):
-    """按“各币种全年金额 × 年初至截止日平均收盘汇率”计算人民币总额。
+    """Convert annual amounts to CNY using average closing rates from January 1 through the cutoff.
 
-    ``average_rates`` 只接收上层根据实际交易日 Close 算出的算术平均；
-    本函数不读取行情，便于用固定向量独立验证全年预算算法。
+    The caller supplies average_rates as arithmetic means of actual trading-day Close observations.
+    This keeps the budget calculation independent of rate fetching and testable with fixed inputs.
     """
     normalized_amounts = normalize_annual_amounts(amounts)
     if not isinstance(average_rates, dict):
-        raise ValueError("年平均汇率必须是「币种: 汇率」对象")
+        raise ValueError("Average annual exchange rates must be an object mapping currency codes to rates")
 
     details = []
     total_cny = 0.0
@@ -40,23 +40,23 @@ def calculate_annual_budget(amounts, average_rates):
             cny_amount = 0.0
         else:
             if isinstance(raw_rate, bool) or not isinstance(raw_rate, (int, float)):
-                raise ValueError(f"缺少 {currency} 的有效年平均收盘汇率")
+                raise ValueError(f"No valid average annual closing rate is available for {currency}")
             average_rate = float(raw_rate)
             if not math.isfinite(average_rate) or average_rate <= 0:
-                raise ValueError(f"{currency} 的年平均收盘汇率必须是正有限数")
+                raise ValueError(f"The average annual closing rate for {currency} must be positive and finite")
             raw_cny_amount = amount * average_rate
             if not math.isfinite(raw_cny_amount):
-                raise ValueError(f"{currency} 的全年金额换算结果超出有限数范围")
+                raise ValueError(f"The converted annual amount for {currency} exceeds the finite numeric range")
             cny_amount = round(raw_cny_amount, 2)
         next_total = total_cny + cny_amount
         if not math.isfinite(next_total):
-            raise ValueError("全年预算合计超出有限数范围")
+            raise ValueError("The annual budget total exceeds the finite numeric range")
         total_cny = next_total
         details.append({
             "currency": currency,
             "amount": amount,
-            # 保留参与计算的真实均值；展示层可自行格式化小数位，避免已保存
-            # 结果里的汇率与人民币金额无法互相复算。
+            # Keep the calculation's full precision so the saved rate can reproduce the CNY amount.
+            # The display can format the rate to fewer decimal places.
             "average_rate": average_rate,
             "cny_amount": cny_amount,
         })

@@ -1,5 +1,5 @@
-/* 当月完整标准快照的读取、编辑与渲染同步。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Read, edit, and render complete monthly standards snapshots.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -38,7 +38,7 @@
         state.monthStandardsSnapshot = true;
       }
 
-      /** 读取当前月份的预算标准修改并合并到默认标准 */
+      /** Read the monthly budget standard changes and merge them into the defaults. */
       function loadOverrides() {
         const entity = state.monthsByKey[monthlyModule.monthKey()];
         const monthOv = entity && entity.standards;
@@ -61,7 +61,7 @@
         return false;
       }
 
-      /** 载入当月「新建预算标准」产生的自定义地点与币种名，并初始化标准容器 */
+      /** Load custom locations and currency names created for this month and initialize the standards dictionaries. */
       function applyCustoms(saved) {
         const defaultKeys = new Set((state.meta && state.meta.locations || []).map((l) => l.key));
         const customs = (saved && Array.isArray(saved.custom_locations))
@@ -91,19 +91,19 @@
         }
       }
 
-      /** 读取当月完整快照或兼容旧版差异（含当月新建地点/币种）。
-       *  对旧版差异，缺失项必须保留默认值；null/undefined 不能覆盖有效默认值。 */
+      /** Read the full monthly snapshot or legacy overrides, including custom locations and currencies.
+       *  Keep valid defaults when legacy override entries are missing, null, or undefined. */
       function applyStandards(saved) {
         service.applyCustoms(saved);
         const defs = state.meta.default_standards;
         const num = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : null; };
-        // 取覆盖值：路径任一环节缺失 → 返回 null（表示"使用默认值"）
+        // Return null to use the default if any part of the override path is missing.
         const pick = (holder, loc, curr) => {
           const entry = holder && holder[loc];
           return entry && entry[curr] != null ? num(entry[curr]) : null;
         };
 
-        // 可变：默认地点 + 自定义定居地点
+        // Variable budget for default and custom residence locations.
         const varLocs = new Set([
           ...Object.keys(defs.variable),
           ...locationsModule.activeCustomLocations().filter((c) => c.category === 'variable').map((c) => c.key),
@@ -113,7 +113,7 @@
           const v = pick(saved.variable, loc, curr);
           if (v !== null) state.standards.variable[loc][curr] = v;
         }
-        // 旅居：默认地点 + 自定义旅居地点
+        // Travel budget for default and custom travel locations.
         const trLocs = new Set([
           ...Object.keys(defs.travel),
           ...locationsModule.activeCustomLocations().filter((c) => c.category === 'travel').map((c) => c.key),
@@ -131,7 +131,7 @@
         service.ensureExtraStandards();
       }
 
-      /** 额外预算旧合同保持为显式零值，不能形成订阅以外的第二套金额来源。 */
+      /** Keep explicit zeros for the legacy extra budget contract. Subscriptions are the single source of fixed budget amounts. */
       function ensureExtraStandards() {
         if (!state.standards.extra || typeof state.standards.extra !== 'object') state.standards.extra = {};
         for (const curr of sharedModule.EXTRA_CURRENCIES) {

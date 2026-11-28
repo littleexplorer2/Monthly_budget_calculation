@@ -1,4 +1,4 @@
-"""contracts 模块公开入口。"""
+"""Public interface for request and application contracts."""
 
 from .service import (
     RateFetchError,

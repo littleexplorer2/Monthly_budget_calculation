@@ -1,203 +1,154 @@
-# 项目审查与修复计划（2026-11-28）
+# Project Review and Remediation Plan (2026-11-28)
 
-- 按启动、计算、保存、恢复、上传和退出的实际入口检查生产代码。以现有三层结构和 v2 文件格式为准，保留旧 Python 入口与 v1 迁移读取。
-- `application/state` 负责首次创建月份和文档校验，`application/backups` 在发布与清理时复用同一恢复合同，`core/storage` 负责失败写入的清理。用临时目录验证首次建月重启、损坏 JSON 对象、等长损坏及写入失败。
-- `web/persistence` 负责合并保存响应和远端修订，月份计算、年度和资产编辑共用写队列。用延迟响应和两个基于同一修订的客户端验证连续编辑、跨字段合并及冲突。清除只有旧流程使用的写入口和无消费者状态。
-- `application/repository` 在状态锁内选取合法月份、全局文件、默认标准及已跟踪的旧文件删除；用临时 Git 仓库验证提交范围。`application/lifecycle` 在最终退出时复核租约和正在进行的上传。
-- 核对 `core/budget` 与 `application/rates` 的币种、行情区间及有限数边界，删除重复校验或统计组装。保持月度日历日和年度实际收盘价各自的算法。
-- 先验证最小反例，再运行隔离全套回归、浏览器夹具及架构检查。改动可按源码差异回退，无需更换文件格式或改写真实数据。
+- Review production code through the actual startup, calculation, save, restore, upload, and shutdown entry points. Use the existing three-layer architecture and v2 file format while preserving the legacy Python entry points and v1 migration reads.
+- `application/state` owns initial month creation and document validation. `application/backups` uses the same restore contract for publishing and cleanup. `core/storage` owns cleanup after failed writes. Use temporary directories to verify restarting after initial month creation, malformed JSON objects, same-length corruption, and write failures.
+- `web/persistence` merges save responses and remote revisions. Monthly calculations, annual edits, and asset edits share the write queue. Verify consecutive edits, merges across fields, and conflicts using delayed responses and two clients with the same starting revision. Remove write entry points used solely by the old flow and state with no consumers.
+- `application/repository` selects valid months, the global file, default budget standards, and tracked deletions of legacy files while holding the state lock. Verify the commit scope with a temporary Git repository. `application/lifecycle` checks leases and in-progress uploads again during final shutdown.
+- Check currency, rate-period, and finite-number boundaries in `core/budget` and `application/rates`. Remove duplicate validation or rate summary assembly. Preserve the distinct monthly calendar-day and annual trading-day close algorithms.
+- Verify minimal reproductions first, then run the full isolated regression suite, browser fixtures, and architecture checks. Source changes can be reverted without replacing the file format or rewriting real data.
 
-# 单份完整备份保留、月份范围与区域展示整改计划（2026-11-06）
+# Complete Backup Retention, Month Range, and Regional Display Plan (2026-11-06)
 
-## 审计结论与唯一职责
+## Audit Findings and Responsibility
 
-- `application/backups/` 是备份发布、完整性验证、串行化与保留策略的唯一 owner。稳定状态只保留最新一份可完整恢复的
-  v2 快照；迁移、恢复或清空事务尚未提交时可以临时保留受保护快照，事务提交后再收敛为一份。未知目录、符号链接、
-  损坏或无法识别的快照不自动删除，清理失败必须保留最新快照并明确报告待清理状态。
-- `application/state/` 只负责声明迁移／恢复事务中的保护快照并决定提交点。恢复成功后先为已恢复的当前数据发布新快照，
-  再释放恢复源与恢复前快照；清空前的完整快照继续作为清空后的唯一可恢复点，空状态不得用仅含默认值的快照替换它。
-- `web/subscriptions/` 继续唯一产生按 Mainland／Overseas 区分的固定预算汇总；`web/standards-view/` 只按当前区域读取
-  对应汇总，不修改计算公式或用户数据。默认订阅编辑器只对显示副本按 CNY、HKD、USD 稳定排序，打开页面不重排写盘。
-- `web/analysis/` 以已保存月份实体为范围选择来源，以有效且未过期的计算结果为图表来源；范围控件改为有固定高度和
-  纵向滚动条的可访问列表，过期或未计算月份保留为可选范围并明确标记，不通过启动时重算来决定月份是否出现。
+- `application/backups/` is the sole owner of backup publication, integrity verification, serialization, and retention policy. Stable operation retains the latest fully recoverable v2 snapshot. Protected snapshots may coexist until a migration, restore, or clear transaction commits, then retention converges to one. Unknown directories, symlinks, and corrupt or unrecognized snapshots are kept. If cleanup fails, retain the latest snapshot and report pending cleanup explicitly.
+- `application/state/` declares protected snapshots during migration or restore and decides when the transaction commits. After a successful restore, publish a new snapshot of the restored data before releasing the source and pre-restore snapshots. The complete pre-clear snapshot remains the sole restore point after clearing. An empty state must not replace it with a defaults-only snapshot.
+- `web/subscriptions/` remains the sole source of fixed budget totals by Mainland China and Overseas region. `web/standards-view/` reads only the total for the active region without changing formulas or user data. The default subscription editor uses a stable CNY, HKD, USD sort on a display copy and does not reorder data on disk on page load.
+- `web/analysis/` uses saved month entities as the range selection source and valid, current calculations as the chart source. Use an accessible list with a fixed height and vertical scrolling. Keep stale and uncalculated months selectable and label them explicitly. Their appearance must be independent of startup refresh.
 
-## 数据迁移、删除与回滚
+## Migration, Deletion, and Rollback
 
-- 实现与自动化测试只使用 `.scratch/` 临时副本。代码与回归通过且真实服务停止后，读取并校验当前权威 JSON，发布一份
-  原因明确的最终 v2 快照；只有该快照再次通过清单、哈希和恢复合同校验后，才删除备份根目录中其它已识别且未受保护的
-  旧快照。删除目标必须解析为备份根目录的直接子目录，禁止跟随链接或触碰 `data/legacy/`、待发布目录及未知文件。
-- 发布失败时保留全部旧备份；清理部分失败时保留最新快照和未能删除的旧快照，并在备份列表返回 `cleanupPending`，不得
-  宣称已经只剩一份。版本回滚恢复代码；数据回滚使用最后验证成功的完整快照，不保留第二套运行时数据管线。
-- 删除默认设置弹窗的两段指定说明文字，不删除共享样式或其它页面说明。分析月份修复不批量重算历史月、不清除 stale
-  标记；固定预算显示修复不改订阅金额、月份实体或后端计算结果。
+- Implement and run automated tests in `.scratch/` copies. After the code and regressions pass and the real service has stopped, read and validate the current authoritative JSON and publish a final v2 snapshot with a documented reason. Delete other recognized and unprotected snapshots in the backup root only after the new snapshot passes a second check of its manifest, hashes, and restore contract. A deletion target must resolve to a direct child directory of the backup root. Do not follow links or touch `data/legacy/`, unpublished directories, or unknown files.
+- Keep all old backups if publication fails. If cleanup partly fails, keep the latest snapshot and any old snapshot that could not be removed, and return `cleanupPending` in the backup list. Report the actual retention state. Roll back code through version control and data through the last verified complete snapshot. Keep one runtime data pipeline.
+- Remove the two specified explanations from the defaults dialog and preserve shared styles and explanations elsewhere. The analysis month fix must preserve historical calculations and stale flags. The fixed budget display fix must preserve subscription amounts, monthly entities, and backend calculation results.
 
-## 验证与验收
+## Verification and Acceptance
 
-- Python 回归覆盖并发发布顺序、完整快照后才清理、清空后不产生不完整快照、恢复事务提交后单份保留、未知／损坏目录
-  不自动删除及清理失败状态；前端回归覆盖区域切换、默认订阅稳定排序与币种变更重新定位、月份实体和有效结果分离、
-  滚动列表选择与键盘操作。
-- 运行 `.venv/Scripts/python.exe tests/run_checks.py --browser` 与 `git diff --check`。最后由既有 Terra Max 子代理在隔离数据
-  的本机浏览器中检查两段文字、排序、区域汇总、月份列表滚动和数据管理备份状态；真实 `data/**/*.json` 不作为自动化夹具。
+- Python regressions cover publication ordering with concurrency, cleanup only after a complete snapshot, avoidance of incomplete backups after clearing, single-snapshot retention after restore commits, protection of unknown or corrupt directories, and cleanup failure reporting. Frontend regressions cover region changes, stable default subscription sorting and regrouping when currency changes, separate month entities and valid results, and selection and keyboard controls in the scrollable list.
+- Run `.venv/Scripts/python.exe tests/run_checks.py --browser` and `git diff --check`. The existing Terra Max subagent performs the final local browser check with isolated data, covering the two text removals, sorting, regional totals, month list scrolling, and backup status in Data Management. Automated fixtures exclude real `data/**/*.json`.
 
-# 两份审计报告整改与月度实体迁移计划（2026-11-05）
+# Two Audit Reports and Monthly Entity Migration Plan (2026-11-05)
 
-## 已核对范围与实施决定
+## Reviewed Scope and Implementation Decisions
 
-- 两份报告作为缺陷证据和设计建议逐项对照当前源码；先完成状态复活、并发、生命周期、汇率边界、原子写和
-  备份完整性修复，再按用户确认采用“月度实体全面替换”。限期 v1 兼容桥未采用，运行时不保留双写或只读聚合视图。
-- `data/**/*.json` 是真实用户数据；实现和常规验证不创建、格式化、迁移或回退。2026-11-05 用户随后明确授权
-  原地迁移，故生产迁移器在服务停止且迁移前哈希已记录后执行；写入前建立不可变 v1 备份，成功后保留原字节归档
-  并另建可由新版 UI 恢复的 v2 检查点。既有用户修改继续保持未暂存。
-- 全面替换同步了服务端 owner、HTTP 合同、前端状态/持久化、计算入口、生命周期、上传、备份恢复、测试与用户文档；
-  已删除 v1 聚合 GET/PUT、旧合并/CAS/sequence 写管线及其回归，不以“测试兼容”为理由保留第二套实现。
+- Check each report's defect evidence and design suggestions against the current code. First fix state resurrection, concurrency, lifecycle, exchange rate boundaries, atomic writes, and backup integrity, then proceed with the full monthly-entity replacement the user confirmed. The selected design removes the temporary v1 compatibility bridge, runtime dual writes, and read-only aggregate view.
+- `data/**/*.json` contains real user data. Implementation and routine verification leave it intact. On 2026-11-05 the user explicitly authorized an in-place migration. Run the production migrator with the service stopped and pre-migration hashes recorded. Create an immutable v1 backup before writing. On success, retain the byte-for-byte archive and a separate v2 checkpoint that the new UI can restore. Existing user edits remain unstaged.
+- The full replacement updates the server-side owner, HTTP contracts, frontend state and persistence, calculation entry points, lifecycle, upload, backup restore, tests, and user documentation. Remove the v1 aggregate GET and PUT endpoints, old merge, CAS, and sequence write pipeline, and its regressions. Test coverage follows the single implementation.
 
-## 责任模块与第一阶段合同
+## Ownership and Phase One Contracts
 
-- `core/storage/` 是可靠原子写唯一 owner：唯一临时文件、完整写入、文件与目录同步、原子替换；替换失败时
-  保留旧文件并报错，禁止直接覆盖权威文件。
-- `application/backups/` 在发布只追加快照前校验每个权威 JSON 可解析且顶层为对象；任一文件损坏则拒绝发布
-  快照。`application/lifecycle/` 采用可容忍后台节流的租约，并让关闭请求在超过 keepalive 限额时只注销标签，
-  权威状态仍走既有 PUT 队列。
-- `core/budget/` 只在行情实际覆盖目标日期时计算，拒绝跨行情边界外推；零金额固定项不请求或消费行情，
-  生产 API 不返回内部 `rates_dict`。`application/rates/` 对旧缓存也校验完整自然日覆盖。
-- `application/state/` 对所有月键使用 `YYYY-MM` 合同；月份游标是界面偏好，采用后写覆盖而不参与内容 CAS；
-  结果派生选项只用于响应，不能在无关 PUT 中落盘。
-- `web/monthly/`、`web/subscriptions/`、`web/standards/` 和 `web/persistence/` 共同保证：读取或启动不创建月份，
-  删除/清空后的当前月在同一会话内不会复活，默认配置不会吸收月内临时地点，计算期间输入变化会把结果标成
-  过期，单次队列异常不会毒化后续保存。
+- `core/storage/` is the sole owner of reliable atomic writes, using a unique temporary file, full write, file and directory synchronization, and atomic replacement. If replacement fails, preserve the old file and report the error. Direct overwriting of authoritative files is prohibited.
+- Before publishing an append-only snapshot, `application/backups/` checks that every authoritative JSON file parses and contains a top-level object. Any corrupt file blocks publication. `application/lifecycle/` uses leases that tolerate background throttling. An oversized close request only unregisters the tab, and authoritative state still uses the existing PUT queue.
+- `core/budget/` calculates only when the rate series covers the required dates and rejects extrapolation beyond that range. Zero-amount fixed items neither request nor consume a rate. The production API omits the internal `rates_dict`. `application/rates/` also checks complete calendar-day coverage in older disk caches.
+- `application/state/` uses the `YYYY-MM` contract for every month key. The month selector is a last-write-wins UI preference independent of content CAS. Result-derived options belong to the response and must stay out of unrelated PUT writes.
+- `web/monthly/`, `web/subscriptions/`, `web/standards/`, and `web/persistence/` ensure that reads and startup do not create months, a deleted or cleared current month stays absent in the same session, defaults do not absorb temporary monthly locations, input changes during calculation mark the result stale, and a queue error leaves later saves usable.
 
-## 第二阶段：月度实体全面替换（已选路线）
+## Phase Two Full Monthly Entity Replacement (Selected Approach)
 
-- 唯一 owner 为 `application/state/`；规范文件为 `data/months/YYYY-MM.json`，年度/资产/选择状态为
-  `data/global.json`。每月文件自包含行程、选项、每日/旅居标准、订阅、结果、来源与单调 revision；页面和计算用例
-  只消费同一月份实体。固定预算遵循项目权威合同，不在 standards 物化第二份金额，而由服务端从该月订阅快照
-  确定性派生，因此月份仍可脱离 defaults 重算。
-- 写合同采用整月份实体 `PUT + base_revision`，而非报告草案的字段 PATCH：前端只标记脏字段用于三方合并，
-  服务端始终校验并原子替换一个完整月份。读取不创建；`ensure` 只有用户确认后调用且绑定 `defaults_revision`；
-  未来月份拒绝建档；删除是文件级 CAS，结果绑定输入 revision。
-- v1 迁移严格校验顶层字段、所有月份键、行程归属与默认配置，生成逐月来源/输出报告；建立迁移前备份后在 staging
-  写入并回读全部 v2 文件，最后发布 `global.json`。发布后建立 v2 检查点，再把旧文件原字节移入 `data/legacy/`。
-  若 v1 与已发布 v2 共存，必须确定性重建并逐文档证明完全同源，否则保留双方并拒绝归档；归档前写入待完成证据，
-  进程在归档与报告之间中断时可补齐完整报告。重复启动幂等。
-- 备份恢复使用清单/SHA-256 和当前原始字节令牌双重校验；恢复前再备份有效当前状态，损坏当前 JSON 则把原始字节
-  隔离到 `data/legacy/recovery-*`。恢复以 staging 发布，异常回滚旧文件，历史备份永不覆盖、重命名或删除。
-- 回滚依靠版本与迁移前 v1 快照、迁移后 v2 检查点及恢复前快照，不保留 v1 运行时桥。备份列表只读清单元数据，
-  所选 v2 payload 仅在用户确认恢复后读取并校验；旧 v1 快照须配合对应旧版本在隔离目录人工回滚。应用内上传只
-  纳入 v2 权威文件、默认配置和 v1 文件删除，不纳入汇率缓存、备份或本机 legacy 证据。
+- `application/state/` is the sole owner. The canonical monthly file is `data/months/YYYY-MM.json`. Annual, asset, and selection state uses `data/global.json`. Each monthly file is self-contained and includes the itinerary, options, daily and travel standards, subscriptions, result, provenance, and a monotonically increasing revision. The page and calculation use case consume the same monthly entity. Under the authoritative project contract, the server derives the fixed budget deterministically from that month's subscription snapshot. This allows the month to be recalculated independently of defaults and keeps derived amounts out of the standards snapshot.
+- The write contract uses `PUT + base_revision` for a whole monthly entity. The frontend tracks dirty fields for three-way merge, and the server validates and atomically replaces a complete month. Reads do not create months. Call `ensure` only after user confirmation and bind it to `defaults_revision`. Reject creation of future months. Deletion uses file-level CAS and results are tied to their input revision.
+- The v1 migrator strictly validates top-level fields, all month keys, itinerary ownership, and defaults, and produces a per-month source and output report. After making a pre-migration backup, it stages and rereads all v2 files and publishes `global.json` last. It then creates a v2 checkpoint before moving the original legacy bytes into `data/legacy/`. If v1 coexists with published v2, deterministic reconstruction must prove that the two match document by document before archiving. Otherwise leave both in place and refuse to archive. Write pending evidence before archiving so that an interruption between archiving and reporting can be recovered. Repeat startup is idempotent.
+- A backup restore checks both manifest and SHA-256 and the current raw-byte token. Before restoring, back up valid current state or quarantine corrupt current JSON bytes in `data/legacy/recovery-*`. Stage the restored state before publishing and roll back to the old files on failure. This phase's plan preserves historical backups from overwrites, renames, and deletions.
+- Rollback uses version control, the pre-migration v1 snapshot, the post-migration v2 checkpoint, and the pre-restore snapshot. There is no v1 runtime bridge. Listing backups reads manifest metadata alone, and reading and validating a selected v2 payload requires confirmation. To roll back with a v1 snapshot, manually use the corresponding older application version in an isolated directory. In-app upload includes only authoritative v2 files, defaults, and deletion of the v1 file. Exchange rate caches, backups, and local legacy evidence stay local.
 
-## 验证与验收
+## Verification and Acceptance
 
-- 以最小反例锁定各审计缺陷，再运行 `.venv/Scripts/python.exe tests/run_checks.py`、独立浏览器检查和
-  `git diff --check`；测试数据、备份和 Git 远程均位于隔离副本。
-- v2 验收覆盖缺失/损坏 v1、重复/中断迁移、同月与跨月 revision、删除/清空不复活、默认值不漂移、结果输入竞态、
-  未来月拒绝、损坏月份隔离、完整备份恢复/回滚、Host/Origin 与真实文件只读边界；迁移报告逐月给出来源和输出摘要。
+- Use minimal reproductions for the audit defects, then run `.venv/Scripts/python.exe tests/run_checks.py`, the independent browser check, and `git diff --check`. Test data, backups, and the Git remote all use isolated copies.
+- v2 acceptance covers missing or corrupt v1, repeated and interrupted migration, same-month and cross-month revisions, no resurrection after deletion or clearing, stable defaults, calculation input races, future-month rejection, corrupt month isolation, complete backup restore and rollback, Host and Origin checks, and the read-only boundary for real files. The migration report summarizes source and output per month.
 
-# 预算汇率精简、订阅生命周期与区域合同、上传门禁计划（2026-11-04）
+# Exchange Rate Simplification, Subscription Lifecycle and Regions, and Upload Confirmation (2026-11-04)
 
-## 职责与合同
+## Responsibility and Contracts
 
-- `core/rates/` 只提供实际预算币种行情；CNY 由底层直接生成恒等汇率，不再维护人民币替代展示行情。
-- `application/budget/` 只请求预算实际币种并保留 `rate_source` 来源元数据；`application/rates/` 继续负责
-  月度缓存、年度/资产 Close 行情和数据源探测，但不再提供独立月度图表载荷或 HTTP 路由。
-- `web/subscriptions/` 是 `appliesTo: {Mainland, Overseas}` 的唯一前端 owner，负责可见性和两个区域各自的
-  固定预算月均汇总，并拥有 `retiredIds` 取消墓碑与后续月份传播；`application/state/` 与
-  `application/defaults/` 只做兼容读取和严格边界校验。
-- `application/repository/` 是用户数据远程上传的唯一 owner。页面确认、请求合同和仓库用例三处都要求
-  当次明确确认；普通保存、启动、退出、提交和推送不得隐式上传用户 JSON。
+- `core/rates/` supplies rates for currencies the budget uses. The core layer produces the identity rate for CNY directly and drops the substitute CNY display series.
+- `application/budget/` requests only the currencies required by the budget and preserves `rate_source` metadata. `application/rates/` continues to own the monthly cache, annual and asset Close data, and data source probes. Remove the standalone monthly chart payload and HTTP route.
+- `web/subscriptions/` is the sole frontend owner of `appliesTo: {Mainland, Overseas}`, subscription visibility, and fixed monthly budget totals for both regions. It also owns `retiredIds` tombstones and their propagation into later months. `application/state/` and `application/defaults/` handle compatibility reads and strict boundary validation.
+- `application/repository/` is the sole owner of remote user data upload. The page confirmation, request contract, and repository use case each require explicit confirmation for that operation. Ordinary saves, startup, shutdown, commits, and pushes must never implicitly upload user JSON.
 
-## 删除、迁移与消费者
+## Deletions, Migration, and Consumers
 
-- 删除独立月度行情路由、计算响应中的图表序列、前端状态、导航分区、模块、样式及其装配；年度与资产行情
-  消费者保持不变，月度预算仍通过计算用例取得行情和缓存。
-- 订阅旧数据缺少整个 `appliesTo` 字段时单向读取为两个区域都适用；规范写入包含两个布尔键且至少一个为真。
-  不修改真实 `data/**/*.json`，由用户后续正常保存写入新结构。
-- 只适用一个区域的订阅在另一区域不显示、不计入；新月份继续从最近快照与默认目录继承项目定义、默认计入和
-  适用范围，不建立第二套汇总逻辑。
-- 永久取消从取消月份之后生效：取消月与更早快照不改，已有后续快照移除项目并累计 ID 墓碑，新建月份继续携带
-  墓碑，防止仍在默认目录中的同 ID 项目重新出现。新月份的目录项目金额从默认目录重新生成，月内金额修改不传播。
-- 默认配置弹窗只渲染仍勾选“计入默认”且未被生命周期墓碑取消的项目；删除冗余副标题和公式说明，把新建定居地点
-  按钮并入“每日与旅居预算标准”标题行。
+- Remove the standalone monthly rate route, chart series in the calculation response, and associated frontend state, navigation section, module, styles, and assembly. Annual and asset consumers stay on their existing paths. Monthly budgets fetch and cache rates through the calculation use case.
+- For old subscriptions, a completely missing `appliesTo` is read as both regions. Canonical writes include both Boolean keys and require at least one true value. Leave real `data/**/*.json` intact during implementation. Later ordinary user saves write the new structure.
+- A subscription restricted to one region appears and counts only there. New months continue to inherit item definitions, default inclusion, and applicability from the most recent snapshot and default catalog. Keep a single aggregation implementation.
+- Permanent retirement applies after the retirement month. Preserve the retirement month and earlier snapshots. Remove the item from existing later months and accumulate its ID tombstone. Carry the tombstone into new months to prevent the same ID in the catalog from being reintroduced. New months obtain catalog item amounts from the default catalog. Monthly amount edits stay local to that month.
+- Render only default-enabled items that are not retired in the defaults dialog. Remove redundant subtitles and formula explanations, and move the add residence location button into the daily and travel standards heading row.
 
-## 验证与回滚
+## Verification and Rollback
 
-- 固定行情覆盖 CNY 不发 Yahoo 请求、只请求实际外币、响应不含图表序列且仍返回来源元数据；路由和前端清单
-  断言已删除月度行情模块。
-- 状态、默认目录与前端回归覆盖旧字段兼容、两个区域分别计入、地区切换过滤、默认双勾选和不可同时取消；
-  生命周期回归覆盖历史快照不变、已有与新建后续月份移除、墓碑防复活、默认金额按月恢复和弹窗过滤；上传回归
-  覆盖客户端确认字段与服务端双重门禁。
-- 运行隔离 Python/Node/浏览器检查及 `git diff --check`。回滚依赖版本控制；用户 JSON 不做逆向迁移，
-  缺失字段兼容读取可保证旧版本数据仍可恢复核对。
+- Use fixed rate fixtures to show that CNY makes no Yahoo request, that only needed foreign currencies are fetched, and that the response retains source metadata without chart data. Route and frontend manifest checks assert removal of the monthly rate module.
+- State, default catalog, and frontend regressions cover legacy field compatibility, separate totals for both regions, visibility on region switch, both regions selected by default, and the requirement to retain at least one. Lifecycle regressions cover unchanged historical snapshots, removal from existing and new later months, prevention of resurrection, catalog amounts in new months, and dialog filtering. Upload regressions cover the client confirmation field and both server checks.
+- Run the isolated Python, Node, and browser checks and `git diff --check`. Roll back through version control. Leave user JSON as saved. Compatibility reads for missing fields allow older data to be restored and reviewed.
 
-# 订阅固定预算迁移计划
+# Moving Fixed Budgets to Subscriptions
 
-## 目标与唯一职责
+## Goals and Responsibility
 
-- `web/subscriptions/` 是订阅逐月快照、年付月均换算和 CNY/HKD/USD 固定预算汇总的唯一 owner。
-- `web/standards/` 只持久化仍可编辑的每日预算与旅居标准；计算时接收订阅模块注入的固定预算显式快照，不再保存或恢复手工固定预算、额外预算。
-- `application/state/` 负责兼容读取旧状态并在下一次正常状态写入时移除所有月份覆盖中的旧 `fixed`、`extra` 与相关自定义币种字段。
-- `application/backups/` 负责迁移前完整快照；备份只追加、不可作为计算输入。
+- `web/subscriptions/` is the sole owner of monthly subscription snapshots, monthly equivalents of annual payments, and fixed CNY, HKD, and USD totals.
+- `web/standards/` persists the remaining editable daily and travel standards. It receives an explicit fixed budget snapshot from the subscription module for calculations. Remove saving and restoring of manual fixed and extra budgets.
+- `application/state/` reads compatible legacy state and removes legacy `fixed`, `extra`, and related custom currency fields from all monthly overrides on the next normal state write.
+- `application/backups/` owns the complete pre-migration snapshot. Backups are append-only and must not be used in calculations.
 
-## 生产者、消费者与合同
+## Producers, Consumers, and Contracts
 
-- 生产者：每月订阅项目的 `included`、`includeByDefault`、`appliesTo`、`currency`、`cycle`、`amount`。
-- 换算合同：月付项目按填入金额计入；年付项目按 `金额 / 12` 得到当月平均金额；未勾选项目不计入。
-- 消费者：预算标准只读固定预算卡、月度预算计算请求、结果详情。订阅汇总按 `appliesTo` 分别写入 Mainland 与 Overseas 的固定预算快照。
-- CNY 恒按 1 参与预算计算；应用层只拉取预算实际需要的其它币种。
+- Monthly subscription items supply `included`, `includeByDefault`, `appliesTo`, `currency`, `cycle`, and `amount`.
+- Monthly items count at their entered amount. Annual items count at `amount / 12` per month. Exclude unchecked items.
+- The read-only fixed budget display in Budget Standards, the monthly calculation request, and result details consume the totals. The subscription aggregation writes separate fixed budget snapshots for `Mainland` and `Overseas` using `appliesTo`.
+- Use the CNY identity rate of 1. The application layer fetches only the other currencies the budget needs.
 
-## 数据迁移与删除项
+## Migration and Deletions
 
-- 不直接修改真实 `data/**/*.json`。旧状态在读取时兼容，所有月份的 `overridesByMonth.*.fixed`、`extra` 在应用层规范化后忽略；自定义地点与币种名称元数据继续保留。
-- 第一次有意义的正常写入若检测到上述旧字段，先创建原因标记为 `pre-subscription-fixed-migration` 的完整不可变备份；备份失败则拒绝状态写入。
-- 写入成功后，旧固定/额外预算字段不再出现在权威状态中；订阅逐月快照、行程、每日预算、旅居标准及历史结果均保留。
-- 历史月度结果不删除；缺少新预算模型标记的结果显示为过期，提醒重新计算。
-- 删除固定预算手工编辑入口、额外预算第二套界面来源和旧字段恢复路径，避免长期双实现。
+- Keep real `data/**/*.json` intact during implementation. The application layer reads legacy state, ignoring normalized `overridesByMonth.*.fixed` and `extra` for all months, and retains custom location and currency display metadata.
+- If the first meaningful ordinary write finds these legacy fields, create a complete immutable backup marked `pre-subscription-fixed-migration` first. Refuse the state write if backup fails.
+- After a successful write, authoritative state omits legacy fixed and extra fields and preserves monthly subscriptions, itineraries, daily and travel standards, and historical results.
+- Keep historical monthly results. Mark results without the new budget model marker as stale and prompt recalculation.
+- Remove the manual fixed budget editor, separate extra budget UI source, and restoration path for the legacy fields. Keep one implementation.
 
-## 验证与验收
+## Verification and Acceptance
 
-- 前端单元回归覆盖：年付除以 12、三币种并排、输入未失焦也进入保存队列、逐月互不影响、固定预算只读且来自订阅。
-- Python 回归覆盖：旧覆盖字段兼容读取、迁移前备份、备份失败时不写盘、迁移后字段移除。
-- 预算回归覆盖：CNY 恒等汇率参与计算，预算请求不包含人民币替代行情或独立展示行情。
-- 浏览器验收覆盖：下拉选项对比度、桌面三列订阅布局、固定预算无编辑入口、日历紧凑布局与页面溢出。
-- 完成后运行 `.venv/Scripts/python.exe tests/run_checks.py --browser` 与 `git diff --check`，再更新隔离预览；真实数据页不用于自动化回归。
+- Frontend regression cases include dividing annual costs by 12, side-by-side currency columns, saving edited inputs before blur, independent monthly edits, and read-only fixed budget totals from subscriptions.
+- Python regression cases cover compatibility reads of legacy overrides, the pre-migration backup, no disk write when backup fails, and removal of old fields after migration.
+- Budget regressions cover use of the CNY identity rate and absence of substitute CNY or standalone display rates in budget requests.
+- Browser acceptance covers dropdown contrast, three desktop subscription columns, absence of a fixed budget editor, the compact calendar, and page overflow.
+- Run `.venv/Scripts/python.exe tests/run_checks.py --browser` and `git diff --check`, then update the isolated preview. Automated regressions use isolated data.
 
-## 回滚
+## Rollback
 
-- 代码回滚依靠版本控制；不保留手工固定预算双管线。
-- 数据回滚只允许人工从迁移前不可变备份中恢复到独立位置核对后执行，不允许生产代码读取备份参与计算或自动覆盖当前状态。
+- Use version control for code rollback and keep one fixed budget pipeline.
+- For data rollback, manually restore the immutable pre-migration snapshot to an independent location and review it first. Production code must never read backups for calculations or automatically overwrite current state.
 
-# 资产最近一年均值与界面整理计划
+# Trailing One-Year Asset Rates and Layout Plan
 
-## 目标与唯一职责
+## Goals and Responsibility
 
-- `application/rates/` 是资产参考汇率的唯一生产者：按截至当日最近 365 个自然日的区间，统计 Yahoo Finance 实际交易日 `Close` 的算术平均；不补周末、节假日，也不复用月度日历日估算。
-- `web/assets/` 只读取资产参考汇率接口并完成资产换算、比率和页面渲染；不直接请求行情提供方，也不再把用户旧手填汇率作为计算输入。
-- `web/index.html` 与 `web/css/style.css` 负责本轮导航、说明文字、日历比例和资产指标卡布局；不新增第二套资产计算逻辑。
+- `application/rates/` is the sole producer of asset reference rates. It uses the arithmetic mean of Yahoo Finance trading-day `Close` values within the last 365 calendar days as of the current date. Exclude weekends and holidays and leave monthly estimation rules out.
+- `web/assets/` consumes the asset reference rate endpoint and handles conversion, ratios, and rendering. Market data provider calls belong in the backend. Legacy manually entered rates stay out of calculations.
+- `web/index.html` and `web/css/style.css` own the navigation, text, calendar proportions, and asset metric card layout changes. Keep one asset calculation implementation.
 
-## 生产者、消费者与合同
+## Producers, Consumers, and Contracts
 
-- 新增只读 `GET /api/asset-rates`：默认返回 HKD、USD 的最近 365 天实际交易日 `Close` 均值、样本数、首末观测日、请求区间和逐币种错误。
-- 资产页面进入时异步获取上述汇率；CNY 恒为 1。任何外币行情缺失时，相应资产总额和比率继续明确标为不完整，不用月均、年初至今均值或旧手填值替代。
-- 计算基数仍是用户状态；旧 `assetPortfoliosById.*.rates` 只作兼容读取与原样保留，不再提供编辑入口，也不作为换算来源。
-- 现金率保持“活期 ÷ 当前资产”，投资资产率保持“定期与投资 ÷ 当前资产”，新增存款率“活期与定期 ÷ 当前资产”。
+- Add a read-only `GET /api/asset-rates`. By default it returns HKD and USD averages of actual trading-day `Close` over the past 365 days, observation counts, first and last observation dates, request range, and per-currency errors.
+- Fetch these rates asynchronously on entering Assets. The CNY rate is always 1. If any foreign rate is missing, explicitly mark the affected asset total and ratios as incomplete. Monthly, year-to-date, and manual legacy rates must stay out of the fallback path.
+- The asset baseline remains user state. Read old `assetPortfoliosById.*.rates` for compatibility and preserve them as saved. Remove their editor and exclude them from conversion.
+- Keep the cash ratio as `demand deposits ÷ current assets` and the investment asset ratio as `(time deposits + investments) ÷ current assets`. Add a deposit ratio of `(demand deposits + time deposits) ÷ current assets`.
 
-## 页面与布局
+## Page Layout
 
-- 顶部全局导航维持液态玻璃外观并以粘性定位固定在视口顶部；预算筛选栏继续随内容滚动。
-- 删除订阅页和行程页指定的两段引导文字；日历日期格恢复原有 `aspect-ratio: 1.2` 比例及配套间距。
-- 资产顶部四张单指标卡改为两张半宽组合卡：资产规模卡容纳总额与相对基数，资产配置卡容纳现金率、投资资产率和存款率；卡内保留空白指标槽供后续扩展。
-- 参考数据卡把 HKD/USD 改为只读年均展示，并标明 365 天区间、实际交易日 Close 与观测状态。
+- Keep the Liquid Glass global navigation sticky at the top of the viewport. The budget filter bar continues to scroll with the content.
+- Remove the two specified introductory paragraphs in Subscriptions and Itinerary. Restore the calendar cells' original `aspect-ratio: 1.2` and matching spacing.
+- Combine the four asset metric cards into two half-width cards. One shows the asset total and its ratio to the baseline. The other shows the cash, investment asset, and deposit ratios. Keep blank slots inside the cards for future metrics.
+- Show read-only HKD and USD average rates in the reference data card, with the 365-day window, actual trading-day Close source, and observation status.
 
-## 验证与回滚
+## Verification and Rollback
 
-- Python 固定夹具覆盖 365 天边界、只取实际 `Close`、不补非交易日、部分币种失败和 HTTP 路由。
-- 前端回归覆盖自动汇率、旧手填值不参与计算、存款率、组合指标卡、失败状态和统一持久化边界。
-- 浏览器验收覆盖顶部粘性导航、日历原比例、两张组合指标卡、只读 HKD/USD 汇率与桌面/移动无水平溢出。
-- 完成后运行 `.venv/Scripts/python.exe tests/run_checks.py --browser` 与 `git diff --check`；预览继续使用独立 `.scratch` 数据。回滚仅回滚代码，旧手填汇率字段不迁移、不删除，因此不会破坏既有用户 JSON。
-# 多币种资产计算基数计划（2026-11-02）
+- Python fixtures cover the 365-day limits, actual `Close` only, no non-trading-day fill, partial currency failures, and the HTTP route.
+- Frontend regressions cover automatic rates, exclusion of legacy manual rates, deposit ratio, combined metric cards, failure states, and shared persistence.
+- Browser acceptance covers sticky top navigation, the original calendar cell ratio, both combined metric cards, read-only HKD and USD rates, and no horizontal overflow on desktop or mobile.
+- Run `.venv/Scripts/python.exe tests/run_checks.py --browser` and `git diff --check`. Continue previewing with isolated `.scratch` data. Roll back code independently. Legacy manual rate fields are preserved without migration or deletion.
+# Multi-Currency Asset Baseline Plan (2026-11-02)
 
-- 唯一 owner：`web/assets/` 负责三币种基数编辑、汇率折算与比率展示；`application/state/` 只负责状态边界校验和旧结构规范化，不复制资产计算。
-- 数据合同：`assetPortfoliosById.current.calculationBase` 的新规范结构为 `{CNY, HKD, USD}` 非负金额对象，至少一种货币大于 0；旧版正数继续按纯 CNY 基数读取，并在服务端响应或下一次编辑后单向规范为新结构。
-- 生产者与消费者：资产页三个输入框生产基数对象；资产汇率接口仍是 HKD/USD 折算的唯一行情来源；相对计算基数消费折合人民币后的基数总额。旧 `rates` 字段只兼容保留，不参与换算。
-- 删除项：移除单一 `#asset-calculation-base` 输入与数值假设，不保留第二套基数算法；汇率卡片压缩为只读数值，公共来源说明继续放在卡片底部。
-- 验证：覆盖旧数值兼容、三币种服务端校验、三币种折算、缺汇率状态、保存作用域、桌面/390px 布局及汇率卡片宽度；最后运行 `tests/run_checks.py --browser` 与 `git diff --check`。
-- 回滚与数据边界：不修改真实 `data/**/*.json`；回滚依赖 Git 提交与现有只追加备份，不通过双写旧字段实现。
+- `web/assets/` is the sole owner of three-currency baseline editing, conversion, and ratio display. `application/state/` validates state boundaries and normalizes legacy formats without duplicating asset calculations.
+- The canonical `assetPortfoliosById.current.calculationBase` is a `{CNY, HKD, USD}` object with nonnegative amounts, at least one of which must be positive. A legacy positive number reads as CNY and is normalized one way to the new structure in the server response or after the next edit.
+- The three asset inputs produce the baseline object. The asset rates endpoint remains the sole source of HKD and USD conversion rates. The relative asset figure consumes the baseline total converted to CNY. Preserve the old `rates` field for compatibility and exclude it from conversion.
+- Remove the single `#asset-calculation-base` input and the scalar assumption. Keep one baseline calculation. Compress the exchange rate cards to read-only values and keep the shared source note below them.
+- Verify compatibility with older scalar state, server validation of all three currencies, conversion for each currency, missing-rate status, save scope, desktop and 390 px layouts, and rate card widths. Finish with `tests/run_checks.py --browser` and `git diff --check`.
+- Leave real `data/**/*.json` intact. Use Git commits and existing append-only backups for rollback. Canonical writes use one format.

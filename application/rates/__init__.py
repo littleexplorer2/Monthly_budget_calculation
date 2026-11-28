@@ -1,4 +1,4 @@
-"""rates 模块公开入口。"""
+"""Public interface for application exchange rates."""
 
 from .service import (
     RATES_DATA_DIR,

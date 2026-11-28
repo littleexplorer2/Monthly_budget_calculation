@@ -51,7 +51,7 @@ test('bootstrap rejects a missing production module before starting any network 
   clearTimeout(context.window.BudgetApp.modules.lifecycle.runtime.tabHeartbeatTimer);
   calls.length = 0;
   delete context.window.BudgetModules.annual;
-  assert.throws(() => vm.runInContext(bootstrap, context), /缺少前端模块：annual/);
+  assert.throws(() => vm.runInContext(bootstrap, context), /Missing frontend module annual/);
   assert.deepEqual(calls, []);
 });
 
@@ -65,7 +65,7 @@ test('bootstrap rejects an undeclared module target before lifecycle side effect
     ...previous,
     dependencies: [...previous.dependencies, 'missingDependency'],
   };
-  assert.throws(() => vm.runInContext(bootstrap, context), /monthly 依赖未注册模块：missingDependency/);
+  assert.throws(() => vm.runInContext(bootstrap, context), /monthly depends on an unregistered module missingDependency/);
   assert.deepEqual(calls, []);
 });
 

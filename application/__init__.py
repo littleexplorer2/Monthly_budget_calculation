@@ -1,1 +1,1 @@
-"""应用层：协调计算、存储与本机 Web 服务。"""
+"""Coordinate calculations, storage, and the local Web service."""

@@ -1,5 +1,5 @@
-/* 独立年度输入、汇率请求和年度结果展示。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Annual budget inputs, exchange rates, and results.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -7,10 +7,18 @@
     dependencies: Object.freeze(["http","feedback","locations","network","persistence","shared","state"]),
     create({ http: apiModule, feedback: feedbackModule, locations: locationsModule, network: networkModule, persistence: persistenceModule, shared: sharedModule, state: stateModule }, service = {}) {
       const { state } = stateModule;
+      // Older saved results can carry these messages. Translate them only when displayed.
+      const STALE_REASON_LABELS = new Map([
+        ['年度结果与当前三币种输入不一致，请重新计算', 'The annual result no longer matches the three currency amounts. Recalculate to update.'],
+        ['数据已从备份恢复，请重新计算以确认当前行情', 'Restored from backup. Recalculate to confirm current exchange rates.'],
+        ['全年金额已修改', 'Annual amounts changed. Recalculate to update.'],
+        ['全年收盘汇率已手动刷新', 'Annual closing rates were refreshed manually. Recalculate to update.'],
+        ['全年收盘汇率覆盖范围已更新', 'The annual closing rate date range changed. Recalculate to update.'],
+      ]);
 
       /* --------------------------------------------------------------------------
-       * 全年预算：年初至截止日的实际交易日 Close 算术平均
-       * 全年金额与紧凑结果复用唯一 app-state 持久化管线；原始行情不进状态。
+       * Annual budget rates are means of trading-day closes from January 1 through the cutoff.
+       * Amounts and compact results share the app-state write queue. Raw quotes stay out of state.
        * ------------------------------------------------------------------------ */
       function annualYearKey() { return String(state.annualYear || new Date().getFullYear()); }
 
@@ -39,7 +47,7 @@
         if (!select) return;
         const years = service.availableAnnualYears();
         if (!years.includes(Number(state.annualYear))) state.annualYear = years[0];
-        select.innerHTML = years.map((year) => `<option value="${year}">${year}年</option>`).join('');
+        select.innerHTML = years.map((year) => `<option value="${year}">${year}</option>`).join('');
         select.value = String(state.annualYear);
       }
 
@@ -65,18 +73,18 @@
         const liveRates = state.annualRatesData && state.annualRatesYear === year
           ? state.annualRatesData
           : null;
-        // 有有效计算结果时，汇率/样本/覆盖日期必须与生成该总额的同一快照一致。
-        // 页面后台加载到的更新行情只在结果失效后用于下一次计算提示。
+        // Display rates, sample counts, and dates from the same snapshot as a valid result.
+        // Rates loaded in the background are shown for the next calculation after a result is invalidated.
         const rateContext = result || liveRates;
         const errors = (rateContext && rateContext.errors) || {};
 
-        sharedModule.$('#annual-budget-title').textContent = `${year}年 全年预算计算`;
+        sharedModule.$('#annual-budget-title').textContent = `${year} Annual Budget`;
         const range = sharedModule.$('#annual-budget-range');
         if (rateContext && rateContext.start_date && rateContext.requested_through) {
           const d = rateContext;
-          range.textContent = `${d.start_date} 至 ${d.requested_through}；最新可用收盘日 ${d.observed_through || '暂无'}`;
+          range.textContent = `${d.start_date} to ${d.requested_through} · Latest close ${d.observed_through || 'unavailable'}`;
         } else {
-          range.textContent = `将读取 ${year} 年实际交易日收盘汇率`;
+          range.textContent = `Uses trading-day closing rates in ${year}`;
         }
 
         rowsHost.innerHTML = service.annualCurrencies().map((currency) => {
@@ -86,14 +94,14 @@
             observation_count: row.observation_count || 0,
           } : null) || service.annualRateStat(currency);
           const error = errors[currency];
-          const rateText = stat ? Number(stat.average).toFixed(6) : (error ? '获取失败' : '—');
-          const sampleText = stat ? `${stat.observation_count} 日` : '—';
-          const cnyText = row ? `¥ ${sharedModule.fmtMoney(row.cny_amount)}` : '待计算';
+          const rateText = stat ? Number(stat.average).toFixed(6) : (error ? 'Unavailable' : '—');
+          const sampleText = stat ? `${stat.observation_count} ${stat.observation_count === 1 ? 'day' : 'days'}` : '—';
+          const cnyText = row ? `¥ ${sharedModule.fmtMoney(row.cny_amount)}` : 'Pending';
           const amount = Number(amounts[currency]);
           return `<tr data-annual-row="${sharedModule.esc(currency)}">
             <td><strong>${sharedModule.esc(locationsModule.currencyName(currency))}</strong> <span class="muted">${sharedModule.esc(currency)}</span></td>
             <td class="num"><input type="number" min="0" step="any" inputmode="decimal"
-              data-annual-currency="${sharedModule.esc(currency)}" aria-label="${sharedModule.esc(currency)} 全年当地金额"
+              data-annual-currency="${sharedModule.esc(currency)}" aria-label="${sharedModule.esc(currency)} annual amount"
               value="${Number.isFinite(amount) ? amount : 0}"></td>
             <td class="num ${error ? 'rate-missing' : ''}" data-annual-rate>${sharedModule.esc(rateText)}</td>
             <td class="num">${sharedModule.esc(sampleText)}</td>
@@ -104,47 +112,48 @@
         const total = result && result.summary ? Number(result.summary['全年预算合计(人民币)']) : NaN;
         sharedModule.$('#annual-budget-total').textContent = Number.isFinite(total) ? `¥ ${sharedModule.fmtMoney(total)}` : '¥ —';
         const meta = sharedModule.$('#annual-budget-meta');
+        const staleReason = storedResult && storedResult.staleReason;
         meta.textContent = result
-          ? `已计算至 ${result.observed_through || result.requested_through || '最新收盘日'}${result.calculatedAt ? ` · ${result.calculatedAt}` : ''}`
+          ? `Calculated through ${result.observed_through || result.requested_through || 'the latest close'}${result.calculatedAt ? ` · ${result.calculatedAt}` : ''}`
           : (storedResult && storedResult.stale
-            ? `${storedResult.staleReason || '全年输入或汇率已变化'}，请重新计算`
-            : '输入各币种全年金额后计算');
+            ? (STALE_REASON_LABELS.get(staleReason) || staleReason || 'Annual inputs or rates changed. Recalculate to update.')
+            : 'Enter the annual amounts, then calculate.');
 
         const errorCurrencies = Object.keys(errors);
         const note = sharedModule.$('#annual-budget-note');
         if (errorCurrencies.length) {
-          note.textContent = `以下币种暂时缺少收盘汇率：${errorCurrencies.join(', ')}。其金额为 0 时不影响总额；非 0 时将拒绝计算。`;
+          note.textContent = `Closing rates are missing for ${errorCurrencies.join(', ')}. Set those amounts to 0 to calculate.`;
           note.classList.add('is-warning');
         } else {
-          note.textContent = '非交易日不填充；年平均按 Yahoo Finance 实际 Close 观测直接求算术平均。';
+          note.textContent = 'Annual averages use Yahoo Finance closing rates from trading days only.';
           note.classList.remove('is-warning');
         }
         const status = sharedModule.$('#annual-budget-status');
         status.textContent = state.annualLoading
-          ? '正在获取汇率…'
-          : (result ? '已计算' : (storedResult && storedResult.stale ? '待重新计算' : '待计算'));
+          ? 'Fetching rates…'
+          : (result ? 'Calculated' : (storedResult && storedResult.stale ? 'Recalculate' : 'Pending'));
         status.classList.toggle('dirty', !result && !state.annualLoading);
         const calculateButton = sharedModule.$('#btn-calculate-annual');
         if (calculateButton) calculateButton.disabled = !!state.annualLoading;
       }
 
-      function invalidateAnnualResult(reason = '全年金额已修改') {
+      function invalidateAnnualResult(reason = 'Annual amounts changed. Recalculate to update.') {
         const year = service.annualYearKey();
         const existing = state.annualResultsByYear && state.annualResultsByYear[year];
-        // 年度映射与月度映射一样采用“未提交的 key 保留磁盘值”的合并语义。
-        // 不能直接 delete 唯一结果，否则空映射会被解释为“没有更新”，旧总额会在重载时复活。
+        // Annual and monthly maps keep stored values for omitted keys.
+        // Mark the result stale so a reload cannot bring back the old total.
         if (existing && typeof existing === 'object') {
           existing.stale = true;
           existing.staleReason = reason;
           existing.staleAt = new Date().toISOString();
         }
-        sharedModule.$$('#annual-budget-rows [data-annual-cny]').forEach((cell) => { cell.textContent = '待计算'; });
+        sharedModule.$$('#annual-budget-rows [data-annual-cny]').forEach((cell) => { cell.textContent = 'Pending'; });
         const total = sharedModule.$('#annual-budget-total');
         if (total) total.textContent = '¥ —';
         const meta = sharedModule.$('#annual-budget-meta');
-        if (meta) meta.textContent = '金额已修改，请重新计算';
+        if (meta) meta.textContent = 'Amounts changed. Recalculate to update.';
         const status = sharedModule.$('#annual-budget-status');
-        if (status) { status.textContent = '待重新计算'; status.classList.add('dirty'); }
+        if (status) { status.textContent = 'Recalculate'; status.classList.add('dirty'); }
       }
 
       function annualRatesDifferFromResult(rates, result) {
@@ -189,14 +198,14 @@
           const invalidated = !!priorResult && refreshComplete
             && (force || service.annualRatesDifferFromResult(data, priorResult));
           if (invalidated) {
-            service.invalidateAnnualResult(force ? '全年收盘汇率已手动刷新' : '全年收盘汇率覆盖范围已更新');
+            service.invalidateAnnualResult(force ? 'Annual closing rates were refreshed manually. Recalculate to update.' : 'The annual closing rate date range changed. Recalculate to update.');
             persistenceModule.persist('debounce', 'annual');
           }
           if (force) {
             if (!refreshComplete) {
-              feedbackModule.toast(`全年收盘汇率刷新不完整（${failedCurrencies.join(', ') || '未知币种'}），已保留原计算结果`, 'warn');
+              feedbackModule.toast(`Rate refresh incomplete (${failedCurrencies.join(', ') || 'unknown currency'}). The previous result is still available.`, 'warn');
             } else {
-              feedbackModule.toast(invalidated ? '已刷新全年收盘汇率，请重新计算全年预算' : '已刷新全年收盘汇率', 'success');
+              feedbackModule.toast(invalidated ? 'Annual closing rates refreshed. Recalculate to update your budget.' : 'Annual closing rates refreshed.', 'success');
             }
           }
         } catch (err) {
@@ -220,7 +229,7 @@
         const automatic = !!(options && options.automatic);
         if (state.busy) return false;
         if (state.annualLoading) {
-          if (!automatic) feedbackModule.toast('全年收盘汇率仍在刷新，请完成后再计算', 'warn');
+          if (!automatic) feedbackModule.toast('Annual rates are still refreshing. Try again when they finish.', 'warn');
           return false;
         }
         const year = service.annualYearKey();
@@ -237,21 +246,21 @@
           }
         });
         if (invalid) {
-          if (!automatic) feedbackModule.toast('全年金额必须是非负有限数', 'warn');
+          if (!automatic) feedbackModule.toast('Enter finite amounts of zero or more.', 'warn');
           return false;
         }
 
         const original = sharedModule.deepClone(state.annualBudgetsByYear[year] || {});
         const rateRequest = state.annualRateRequestId;
         state.busy = true;
-        if (!automatic) feedbackModule.setLoading(true, `正在更新 ${year} 年全年预算…`);
+        if (!automatic) feedbackModule.setLoading(true, `Updating the ${year} annual budget…`);
         try {
           const result = await apiModule.api('/api/annual-budget', {
             method: 'POST', body: { year: Number(year), amounts }, timeout: 180000,
           });
           if (!persistenceModule.sameValue(state.annualBudgetsByYear[year] || {}, original)
               || (service.annualYearKey() === year && state.annualRateRequestId !== rateRequest)) {
-            if (!automatic) feedbackModule.toast('全年预算输入或行情已变更，请重新计算', 'warn');
+            if (!automatic) feedbackModule.toast('Annual inputs or rates changed. Recalculate to update.', 'warn');
             return false;
           }
           result.calculatedAt = new Date().toLocaleString('zh-CN', { hour12: false });
@@ -260,11 +269,11 @@
           const saved = await persistenceModule.persist('now', 'annual');
           service.renderAnnualBudget();
           if (!automatic || !saved) {
-            feedbackModule.toast(saved ? '全年预算已更新并保存' : '全年预算已更新，但保存到服务器失败', saved ? 'success' : 'warn');
+            feedbackModule.toast(saved ? 'Annual budget updated and saved.' : 'Annual budget updated. The server could not save it.', saved ? 'success' : 'warn');
           }
           return true;
         } catch (err) {
-          feedbackModule.toast(automatic ? `自动更新全年预算失败：${err.message}` : err.message, 'error');
+          feedbackModule.toast(automatic ? `Automatic annual budget update failed. ${err.message}` : err.message, 'error');
           networkModule.maybeShowNetworkWarning(err.message);
           return false;
         } finally {

@@ -1,4 +1,4 @@
-"""旧 Python 调用方式的应用编排；复用同一套标准、汇率与预算算法。"""
+"""Support legacy Python callers with the same budget standards, rates, and calculations."""
 
 import pandas as pd
 
@@ -11,8 +11,8 @@ from .inputs import required_currencies
 def legacy_calculate_travel_budget(itinerary, region, year, month,
                             standards_override=None, rates_dict=None,
                             resolved_standards=None):
-    """兼容旧调用：在应用层取默认标准后调用显式依赖的底层计算器。"""
-    # 旧入口接受 DataFrame 和一次性迭代器；只规范化一次，避免取币种后耗尽输入。
+    """Load the default standards in the application before calling the core calculator."""
+    # Normalize DataFrames and single-use iterators once so rates and calculations can both use the itinerary.
     itinerary = pd.DataFrame(itinerary)
     if resolved_standards is None:
         resolved_standards = resolve_standards(standards_override)

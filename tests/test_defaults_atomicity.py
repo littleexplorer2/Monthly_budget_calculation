@@ -23,7 +23,7 @@ class DefaultsAtomicityTests(unittest.TestCase):
         original = snapshot["variable"][location][currency]
 
         snapshot["variable"][location][currency] = original + 999
-        snapshot["location_names"]["Injected"] = "不应泄漏"
+        snapshot["location_names"]["Injected"] = "Unexpected Shared Name"
 
         fresh = defaults.default_standards_snapshot()
         self.assertEqual(fresh["variable"][location][currency], original)
@@ -36,7 +36,7 @@ class DefaultsAtomicityTests(unittest.TestCase):
             path.write_text("{}", encoding="utf-8")
             with mock.patch.object(defaults, "_DEFAULTS_FILE", path), \
                     mock.patch.object(Path, "unlink", side_effect=OSError("locked")):
-                with self.assertRaisesRegex(ValueError, "删除默认标准文件失败"):
+                with self.assertRaisesRegex(ValueError, "Could not delete the default budget standards file"):
                     defaults.restore_builtin_defaults()
 
         after = defaults.default_standards_snapshot()
@@ -50,9 +50,9 @@ class DefaultsAtomicityTests(unittest.TestCase):
             path.write_text("{broken", encoding="utf-8")
             with (
                 mock.patch.object(defaults, "_DEFAULTS_FILE", path),
-                mock.patch.object(defaults, "_DEFAULTS_LOAD_ERROR", "JSON 文件损坏"),
+                mock.patch.object(defaults, "_DEFAULTS_LOAD_ERROR", "Corrupt JSON file"),
             ):
-                with self.assertRaisesRegex(ValueError, "避免覆盖原始证据"):
+                with self.assertRaisesRegex(ValueError, "Saving would overwrite the original file"):
                     defaults.save_default_standards(
                         payload, expected_revision=before["revision"],
                     )
@@ -78,7 +78,7 @@ class DefaultsAtomicityTests(unittest.TestCase):
                         first, expected_revision=before["revision"],
                     )
                     with self.assertRaisesRegex(
-                            defaults.DefaultsRevisionConflict, "另一个标签页"):
+                            defaults.DefaultsRevisionConflict, "Another tab changed"):
                         defaults.save_default_standards(
                             stale_second, expected_revision=before["revision"],
                         )
@@ -105,7 +105,7 @@ class DefaultsAtomicityTests(unittest.TestCase):
         payload = self._payload(before)
         payload["subscriptions"] = [{
             "id": "sub-cloud",
-            "name": "云服务",
+            "name": "Cloud Service",
             "currency": "USD",
             "cycle": "yearly",
             "amount": 120.0,
@@ -133,7 +133,7 @@ class DefaultsAtomicityTests(unittest.TestCase):
                         **payload["subscriptions"][0],
                         "appliesTo": {"Mainland": False, "Overseas": False},
                     }]
-                    with self.assertRaisesRegex(ValueError, "至少选择一个预算区域"):
+                    with self.assertRaisesRegex(ValueError, "must select at least one budget region"):
                         defaults.save_default_standards(
                             invalid_regions,
                             expected_revision=after["revision"],

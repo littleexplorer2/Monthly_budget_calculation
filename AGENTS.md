@@ -1,88 +1,86 @@
-# 每月预算项目规则
+# Monthly Budget Project Rules
 
-本文件适用于 `每月预算/` 及其子目录，只补充上层规则。
+These project-specific rules apply to the Monthly Budget repository and its subdirectories.
 
-## 项目边界与三层结构
+## Project Scope and Three-Layer Architecture
 
-- 本项目是仅供本机使用的多币种预算 Web 工具，须兼容 Windows 与 macOS，源码、JSON 和页面文案统一使用 UTF-8；默认只监听 `127.0.0.1`，不要恢复命令行版。
-- 生产实现固定分为 `core/` 底层、`application/` 应用层、`web/` 前端。每个职责模块必须放在独立文件夹中；新增功能先确定唯一所属模块，再通过公开接口调用。
-- 下列模块是当前职责清单，不是封闭列表；确有独立职责时可在对应层新增模块，但须同步公开入口、架构清单、组装、测试和本文件职责路由。
-- Python 模块用 `__init__.py` 明确导出公开接口，实现放在模块内部文件；跨模块只能导入包入口，不能导入对方的 `service.py` 等内部实现。测试可以导入实际实现以替换 I/O 边界。
-- `main_web.py` 只保留 Web 启动与 ASGI 兼容入口；`functions.py` 只保留旧公开接口转发及参数编排，不得重新添加公式、缓存或业务状态。生产模块不得反向导入这两个兼容入口。
-- `web/` 继续使用无构建步骤的原生 HTML/CSS/JS；不得直接修改 `web/vendor/echarts.min.js`。
-- `data/` 保存用户真实状态、用户默认标准和汇率缓存，不是测试夹具。
+- This local-only, multi-currency budgeting web app must support Windows and macOS. Use UTF-8 for source code, JSON, and UI copy. Listen on `127.0.0.1` by default. Do not restore a command-line edition.
+- Production code has three layers, `core/` for domain logic, `application/` for use cases, and `web/` for the frontend. Keep each module in its own directory. Decide which module owns a new feature first and call it through its public interface.
+- The list below describes current ownership. Add a module when it has a distinct responsibility, and update the public entry point, architecture manifest, assembly, tests, and ownership list in this file.
+- Python packages expose their public interfaces in `__init__.py` and keep implementation in internal files. Cross-module imports must use the package entry point and leave internal files such as `service.py` private. Tests may import an implementation directly to replace I/O boundaries.
+- Keep `main_web.py` limited to Web startup and the ASGI compatibility entry point. Keep `functions.py` limited to forwarding the legacy public API and coordinating arguments. Formulas, caches, and business state belong in their owning modules. Production modules must not import either compatibility entry point.
+- Keep `web/` in vanilla HTML, CSS, and JavaScript without a build step. Do not edit `web/vendor/echarts.min.js` directly.
+- `data/` holds real user state, user-defined default budget standards, and cached exchange rates. Use separate test fixtures.
 
-### 底层 `core/`
+### Core Layer `core/`
 
-- `standards/`：`builtin.py` 是出厂标准唯一来源；标准校验、快照解析和合并归本模块。
-- `budget/`：`monthly.py`、`annual.py` 是预算公式唯一实现，接收显式标准和汇率；不得读取用户文件、发网络请求或导入应用层。
-- `rates/`：月度与年度行情规范化、Yahoo 下载适配、CNY 恒等汇率和进程内缓存；不同行情语义必须保持分离。
-- `storage/`：JSON 严格读取和跨平台原子写基础设施，不决定用户文件路径或应用状态策略。
-- 底层不得依赖 `application/`、`web/`、FastAPI 或请求模型；底层模块之间也必须通过公开入口调用。
+- `standards/` owns validation, snapshot parsing, and merging. `builtin.py` is the sole source of factory budget standards.
+- `budget/` implements all budget formulas in `monthly.py` and `annual.py`. It receives explicit budget standards and rates. It must not read user files, make network requests, or import the application layer.
+- `rates/` normalizes monthly and annual market data, adapts Yahoo downloads, supplies the CNY identity rate, and manages the in-process cache. Preserve the distinct semantics of each rate series.
+- `storage/` supplies strict JSON reading and cross-platform atomic writes. User file locations and application state policy belong to the application layer.
+- The core layer must not depend on `application/`, `web/`, FastAPI, or request models. Core modules must also use public interfaces when calling each other.
 
-### 应用层 `application/`
+### Application Layer `application/`
 
-- `config/`：项目根、数据和前端目录的唯一定位来源，不依赖启动工作目录。
-- `contracts/`：请求模型、应用错误和日期边界。
-- `defaults/`：用户默认预算与默认订阅目录的读写、修订校验、锁和运行时快照。
-- `backups/`：串行发布权威用户 JSON 的时间戳快照，校验清单、摘要和原始字节令牌，并在事务提交后只保留最新一份可完整恢复的 v2 快照；备份不得作为计算输入。
-- `metadata/`：展示名称、元数据以及保存/恢复默认标准的用例。
-- `rates/`：月度磁盘缓存、并发取汇率、年度与资产区间取 Close、网络检测及缓存管理用例。
-- `budget/`：解析标准、展开行程、获取汇率并调用底层月度/年度计算，不复制公式。
-- `state/`：状态兼容、合并、并发冲突与顺序控制、建立月份时的默认订阅继承，以及唯一服务端状态写入管线。
-- `repository/`：仅在用户当次明确要求并确认后执行数据上传与 Git 调用；只提交预算/行程状态和用户默认标准，不提交可重建的汇率缓存。
-- `lifecycle/`：标签页注册、心跳租约和退出前写入协调。
-- `api/`：HTTP 路由、错误映射及静态文件挂载；路由只委托对应应用模块。
-- `startup/`：启动参数、控制台输出、浏览器打开和 Uvicorn 启动。
-- 应用模块允许调用底层及必要的同层公开接口，禁止静态循环依赖；HTTP 装配不能成为其它业务模块的依赖。
+- `config/` is the sole source of project root, data, and frontend paths. Path resolution is independent of the starting directory.
+- `contracts/` owns request models, application errors, and date boundaries.
+- `defaults/` manages reads and writes, revision checks, locks, and runtime snapshots for user budget defaults and the default subscription catalog.
+- `backups/` publishes timestamped snapshots of authoritative user JSON serially, checks manifests, digests, and raw-byte tokens, and retains only the latest fully recoverable v2 snapshot after a transaction commits. Calculations must never use backups as inputs.
+- `metadata/` owns display names, metadata, and the use cases for saving and restoring default budget standards.
+- `rates/` owns the monthly disk cache, concurrent rate fetching, fetching Close for annual and asset reference periods, network detection, and cache management.
+- `budget/` resolves budget standards, expands itineraries, fetches exchange rates, and calls the core monthly and annual calculators. Reuse the core formulas.
+- `state/` owns state compatibility, merges, concurrent conflicts, ordering, inheritance of default subscriptions when creating a month, and the sole server-side state write pipeline.
+- `repository/` performs data uploads and Git operations only after the user explicitly requests and confirms the current operation. Only budget and itinerary state and user-defined default budget standards may be committed. Leave reproducible rate caches out.
+- `lifecycle/` owns tab registration, heartbeat leases, and coordination of pending writes before shutdown.
+- `api/` owns HTTP routes, error mapping, and static file mounting. Routes delegate to the corresponding application modules.
+- `startup/` owns startup arguments, console output, opening the browser, and launching Uvicorn.
+- Application modules may call the core layer and necessary peer public interfaces. Static dependency cycles are prohibited. Business modules must not depend on HTTP assembly.
 
-### 前端 `web/`
+### Frontend `web/`
 
-- `state/` 持有唯一界面状态；`persistence/` 持有唯一写队列、服务端基线和本地镜像；所有月度及年度状态变化均接入此管线。
-- `http/` 统一 HTTP 调用；`shared/` 提供通用格式与 DOM 辅助；`feedback/` 处理提示；`locations/` 提供地点和币种展示查询。
-- `standards/` 管理标准快照；`standards-editor/` 管理编辑及默认值操作；`standards-view/` 管理标准视图。
-- `subscriptions/` 管理订阅逐月编辑、区域适用范围及各区域固定预算月均展示，首次建月时合并服务端继承快照与本页的显式编辑；订阅固定预算不得在其它模块形成第二套可编辑来源。
-- `itinerary/` 管理行程；`calendar/` 管理日历视图；`travel/` 管理旅居选择。
-- `monthly/` 协调月度计算与月份新增确认；`results/` 展示结果；`annual/` 管理独立年度预算；`analysis/` 展示月份比较；`navigation/` 管理全局主分区以及预算、统计面板的子页签。前端不得恢复独立月度汇率走势图或请求模块。
-- `assets/` 管理资产计算基数、最近一年参考汇率消费、资产条目及汇总；`data/` 管理数据操作界面；`network/` 管理网络提示；`lifecycle/` 管理标签页心跳；`shell/` 管理页面事件、初始化及启动后的预算自动更新编排。
-- 各模块以 `index.js` 注册隔离工厂、声明 `dependencies` 并导出本模块接口。`web/js/app.js` 只分配接口、注入依赖和启动；不得恢复共享全局函数或用动态执行拼接业务脚本。
-- 界面回调允许显式双向引用，但必须在所有模块装配完成后调用。前端仅通过 HTTP 访问应用层，不复制预算公式或直接操作磁盘。
-- `index.html` 负责静态装载，`css/` 放共享样式，`vendor/` 放第三方资源。模块新增或改名时同步页面脚本、组装入口、测试加载器及 `tests/architecture/frontend-manifest.js`。
+- `state/` owns all UI state. `persistence/` owns the sole write queue, server baseline, and local mirror. Route all monthly and annual state changes through this pipeline.
+- `http/` centralizes HTTP calls, `shared/` supplies common formatting and DOM helpers, `feedback/` displays messages, and `locations/` supplies display names for locations and currencies.
+- `standards/` manages budget standards snapshots, `standards-editor/` handles editing and default settings, and `standards-view/` renders the budget standards view.
+- `subscriptions/` owns monthly subscription edits, applicable regions, and the monthly fixed budget display for each region. On first creating a month, merge the snapshot inherited from the server with explicit edits on the current page. Keep subscription-based fixed budgets editable from this module alone.
+- `itinerary/` manages itineraries, `calendar/` renders the calendar, and `travel/` manages travel selections.
+- `monthly/` coordinates monthly calculations and confirmation when adding a month, `results/` shows results, `annual/` owns the independent annual budget, `analysis/` compares months, and `navigation/` manages top-level navigation and tabs in the budget and statistics panels. Do not restore a standalone monthly exchange rate chart or request module.
+- `assets/` manages the asset baseline, consumes the one-year reference exchange rates, and handles asset entries and totals. `data/` owns the Data Management UI, `network/` shows network status, `lifecycle/` sends tab heartbeats, and `shell/` coordinates page events, initialization, and automatic startup budget refresh.
+- Each module registers an isolated factory in `index.js`, declares its `dependencies`, and exports its own interface. `web/js/app.js` only allocates interfaces, injects dependencies, and starts the app. Do not restore shared global functions or assemble business scripts through dynamic evaluation.
+- UI callbacks may reference each other explicitly once all modules have been assembled. The frontend accesses the application layer through HTTP alone. Budget formulas and disk I/O belong in the backend.
+- `index.html` loads static assets, `css/` holds shared styles, and `vendor/` holds third-party resources. When adding or renaming a module, update the page scripts, assembly entry point, test loader, and `tests/architecture/frontend-manifest.js`.
 
-## 计算契约
+## Calculation Contracts
 
-- 月度计算保持现有规则：每日预算逐日换算；固定、额外和旅居单次费用使用月平均汇率。月度汇率处理可以使用 `(Open + Close) / 2` 并按现有规则补齐日历日。
-- 仅在当前月份的第 1 个自然日且本月行情不可用时，月度预算用例使用上一个自然月各币种有效汇率的算术平均；应用层必须返回来源元数据并将显式序列传给底层，底层不得读取时钟或自行回退。
-- 年度平均汇率只使用所选年份 `01-01` 至 `as_of`（含）之间 Yahoo Finance 返回的实际交易日 `Close`，对每种货币的有效收盘价作算术平均。
-- 年度汇率不得补周末、节假日或未来日期，不得复用月度 `(Open + Close) / 2`、前后填充或月末估算逻辑；可以复用不改变上述语义的下载、校验和缓存基础设施。
-- 每种货币的全年预算输入乘以该币种年度平均汇率，所得人民币金额相加即全年预算；金额必须为非负有限数字。
-- 全年前端输入和新计算固定使用 `CNY`、`HKD`、`USD`；旧状态中的其它年度币种只作兼容读取，不得继续显示或参与新计算。
-- 月度和年度预算中的 CNY 汇率恒为 1；应用层只获取预算实际需要的其它币种，不得请求或推导人民币替代行情。月度计算响应不提供展示行情，数据面板不显示月度汇率走势图。
-- 订阅项目按月份保存独立快照；新月份从最近过去月份与 `data/defaults.json` 的默认订阅目录建立新快照。仍勾选 `includeByDefault` 的目录项目在新月份重新使用目录标准金额；某个月单独修改的金额只留在该月。取消 `includeByDefault` 时保留本月及更早快照，从已有和新建的后续月份移除该 ID，并在后续快照的 `retiredIds` 中累计取消墓碑，禁止默认目录用同一 ID 重新加入。旧快照缺少 `retiredIds` 时按空数组读取。每项 `appliesTo` 必须同时包含布尔值 `Mainland` 与 `Overseas` 且至少一个为真；旧数据缺失整个字段时默认两者都为真。月付或年付项目只在勾选月份及适用区域计入；月付使用填入金额，年付使用金额除以 12 的月均值。
-- 当月固定预算的 CNY、HKD、USD 数额分别只取该月已勾选且适用于对应区域的订阅项目同币种月均合计；服务端月度预算用例按已保存的订阅快照派生内地、海外两份汇总，并作为显式固定标准传给既有月度公式，底层公式不读取订阅状态。只适用一个区域的卡片在另一区域视图不显示。旧月份覆盖中的手工 `fixed` / `extra` 只兼容迁移，不得恢复为计算输入。
-- 资产管理的计算基数由非负的 CNY、HKD、USD 金额组成且至少一种大于 0；旧版单个数值只兼容读取为纯 CNY，规范写入使用三币种对象，不得双写两套结构。CNY 汇率恒为 1；HKD、USD 使用截至当日最近 365 个自然日内 Yahoo Finance 实际交易日 `Close` 的算术平均，不补周末/节假日，也不使用月度或年度预算的其它区间语义。资产总额与计算基数分别折合人民币后再计算相对比例；缺少相关外币行情时必须把对应总额或相对基数标为不完整，旧状态里的手工参考汇率只兼容保留，不得参与新换算。
-- 年度预算使用独立于月度预算页的页面和独立状态；它可以与月份比较同属年度信息页，但不得写入或推断自月度 `resultsByMonth`、`overridesByMonth`、行程或当月计算选项。年度状态变化也必须接入现有唯一持久化管线。
+- Monthly calculations convert daily budgets day by day. Fixed expenses, extra expenses, and one-time travel charges use the monthly average exchange rate. Monthly rate processing may use `(Open + Close) / 2` and fill calendar days according to the existing rules.
+- The monthly budget use case falls back to the arithmetic mean of each currency's available rates from the previous calendar month only on the first calendar day of the current month, when current-month rates are unavailable. The application layer returns source metadata and passes an explicit series to the core layer. The core layer must not read the clock or apply a fallback itself.
+- Annual average rates use the arithmetic mean of valid Yahoo Finance `Close` values for each currency on actual trading days from `01-01` of the selected year through `as_of`, inclusive.
+- Annual rates exclude weekends, holidays, and future dates. They must not use monthly `(Open + Close) / 2`, forward fills, backward fills, or month-end estimates. Download, validation, and cache infrastructure may be shared where it preserves the annual semantics.
+- Multiply each currency's full-year budget by its annual average rate and sum the CNY amounts. Each amount must be finite and nonnegative.
+- Annual UI inputs and new calculations use `CNY`, `HKD`, and `USD` exclusively. Other annual currencies in legacy state are retained for compatibility reads and must be excluded from display and new calculations.
+- CNY always has a rate of 1 in monthly and annual budgets. The application layer fetches only the other currencies the budget needs and must not request or derive a substitute rate for CNY. Monthly calculation responses omit rates for display, and the Data Management panel omits the monthly exchange rate chart.
+- Each month saves an independent subscription snapshot. A new month starts from the latest preceding month and the default subscription catalog in `data/defaults.json`. Catalog entries that still have `includeByDefault` enabled reset to the catalog amount in the new month. An amount edited in a particular month applies to that month alone. Disabling `includeByDefault` preserves the current and earlier snapshots, removes the ID from existing and newly created later months, and accumulates the retirement tombstone in those snapshots' `retiredIds`. The default catalog must not reintroduce a retired ID. Read missing `retiredIds` as an empty array. Each `appliesTo` must contain boolean `Mainland` and `Overseas` values, with at least one set to true. If a legacy entry omits the entire field, both default to true. Monthly and annual plans count only for selected months and applicable regions. Use the entered amount for monthly plans and one twelfth of the entered amount for annual plans.
+- For each region, derive the month's fixed CNY, HKD, and USD budgets by summing the monthly equivalents of selected subscriptions that apply to that region and currency. The monthly use case derives Mainland China and Overseas totals from the saved subscription snapshot and passes each as an explicit fixed budget standard to the existing formula. The core formula does not read subscription state. Only cards applicable to a region appear in that region's view. Legacy manual `fixed` and `extra` in monthly overrides are read only for migration and must not be used as calculation inputs.
+- The asset baseline contains nonnegative CNY, HKD, and USD amounts and requires at least one positive amount. A legacy scalar is read as CNY only. Canonical writes use the three-currency object without double-writing the legacy form. CNY has a rate of 1. HKD and USD use the arithmetic mean of actual Yahoo Finance trading-day `Close` values from the last 365 calendar days as of the current date. Do not fill weekends or holidays or use monthly or annual budget rate periods. Convert asset totals and baselines separately to CNY before calculating ratios. If the necessary foreign exchange rate is unavailable, mark the affected total or relative baseline as incomplete. Legacy manual reference rates are retained for compatibility and must be excluded from new conversions.
+- The annual budget has a page and state independent of the monthly budget. It may share the Annual Overview page with month comparison. Annual state must not write to or be inferred from monthly `resultsByMonth`, `overridesByMonth`, itineraries, or monthly calculation options. All annual state changes go through the existing persistence pipeline.
 
-## 真实数据边界
+## Real Data Boundaries
 
-- 任何代理不得创建、修改、格式化、删除或回退 `data/**/*.json`；这些文件只可只读检查，并须保留用户或程序已经产生的变化。
-- 除非用户在当前请求中明确要求上传用户数据，任何提交或推送都不得包含 `data/**/*.json`；已有用户数据变化保持未暂存。网页上传也必须由用户当次点击确认并向服务端提交显式确认字段，禁止后台、启动、退出或普通保存自动上传。
-- 写接口、删除、恢复默认、上传及兼容性测试只能在临时项目副本中运行，不得以真实 `data/`、真实远程仓库或实时 Yahoo 行情作为测试依赖。
-- 数据模型变化必须兼容旧 JSON；缺失字段使用明确默认值，损坏输入必须在边界处拒绝并给出可操作的中文错误，不得静默覆盖原文件。
-- `backups/` 只发布完整快照；稳定状态自动只保留最新一份经完整验真的可恢复 v2 快照。迁移、恢复和清空事务
-  未提交时可以临时保护多份快照，提交后再收敛；未知、损坏、符号链接或备份根目录外目标不得自动删除，清理失败须
-  明确报告。只有用户当次明确确认的恢复用例可以读取 payload，生产代码不得读取备份参与计算。测试必须把数据与备份路径都替换到临时目录。
+- Agents must not create, edit, format, delete, or revert `data/**/*.json`. These files are read-only for inspection. Preserve existing changes made by the user or the app.
+- Commits and pushes must exclude `data/**/*.json` unless the user explicitly requests uploading user data in the current request. Leave existing user data changes unstaged. Browser uploads require the user to confirm the current action and send an explicit confirmation field to the server. Background jobs, startup, shutdown, and ordinary saves must never upload data.
+- Exercise write endpoints, deletion, restoring defaults, upload, and compatibility tests only in temporary project copies. Tests must not depend on real `data/`, real remote repositories, or live Yahoo market data.
+- Data model changes must remain compatible with legacy JSON. Use explicit defaults for missing fields, reject corrupt input at the boundary with an actionable English error, and leave the original file intact.
+- `backups/` publishes complete snapshots only. In stable operation, automatically keep only the latest fully verified recoverable v2 snapshot. Migration, restore, and clear transactions may temporarily protect multiple snapshots until commit, after which retention converges. Do not automatically delete unknown, corrupt, or symlink targets, or targets outside the backup root. Report cleanup failures explicitly. Only a restore use case the user has explicitly confirmed can read a backup payload. Production calculations must not read backups. Redirect both data and backup paths to temporary directories in tests.
 
-## 验证
+## Verification
 
-- 首选 `python tests/run_checks.py`：在项目内 `.scratch/` 建立不含真实数据的临时副本，执行 Python 编译、全部 Python 回归、前端模块语法检查及逐个 Node 回归；`--browser` 加上独立浏览器检查。使用装有 `requirements.txt` 依赖的解释器（Windows 项目虚拟环境为 `.venv/Scripts/python.exe`）。
-- 手动验证也必须满足数据边界：在临时副本中执行 `python -m py_compile functions.py main_web.py`、`python -m compileall -q core application`、`python -m unittest discover -s tests -p "test_*.py"`；对全部自有前端 JS 执行 `node --check`，并逐个执行 `tests/*.test.js`，不要用 `node --test` 聚合方式。
-- `tests/architecture/manifest.py` 与 `frontend-manifest.js` 分别是 Python 和前端模块清单；架构门禁检查目录入口、跨层和跨模块依赖、Python 静态环、前端声明及装配。前端门禁单独执行命令为 `node tests/architecture/frontend.test.js`，隔离运行器已包含。新增模块须同步清单和本文件职责路由，不能绕过门禁。
-- 汇率测试使用固定夹具覆盖交易日、周末、跨年、空数据和 `as_of` 边界；年度及资产最近 365 天测试必须断言只取 `Close` 且不补非交易日。
-- 完成后运行 `git diff --check`。缺少 Python、Node、网络或真实浏览器时，明确列出未运行和未验证部分，不得宣称通过。
+- Prefer `python tests/run_checks.py`. It creates an isolated copy under the project's `.scratch/` without real data, compiles Python, runs all Python regression tests, checks frontend syntax, and runs the Node regression tests individually. Add `--browser` for the independent browser check. Use an interpreter with the dependencies from `requirements.txt` installed, for example `.venv/Scripts/python.exe` on Windows.
+- Manual verification must respect the same data boundary. In a temporary copy, run `python -m py_compile functions.py main_web.py`, `python -m compileall -q core application`, and `python -m unittest discover -s tests -p "test_*.py"`. Run `node --check` on every first-party frontend JavaScript file and execute each `tests/*.test.js` separately. Do not aggregate the Node regressions with `node --test`.
+- `tests/architecture/manifest.py` and `frontend-manifest.js` specify the Python and frontend module manifests. The architecture checks cover entry points, cross-layer and cross-module dependencies, static Python cycles, and frontend declarations and assembly. The isolated runner includes `node tests/architecture/frontend.test.js`, which can also be run separately. Update the manifests and the ownership list in this file when adding modules. Do not bypass the checks.
+- Exchange rate tests use fixed fixtures for trading days, weekends, year boundaries, empty data, and the `as_of` boundary. Annual and trailing 365-day asset tests must assert that only `Close` is used and that non-trading days are not filled.
+- Run `git diff --check` after changes. When Python, Node, network access, or a real browser is missing, explicitly list the unrun checks and unverified behavior.
 
-## 文档路由
+## Documentation
 
-- `README.md` 是安装、使用、用户可见能力、限制和 API 的唯一说明；行为、接口、状态结构或启动参数变化时同步更新。
-- 运行时出厂默认值以 `core/standards/builtin.py` 为准，用户覆盖以 `data/defaults.json` 为准；不要在本文件复制具体金额。
-- 计划与待办、验证证据、手工或长时操作分别写入专门的计划、验证报告和操作文档，不在 `AGENTS.md` 记录进度、bug 历史或某次运行结果。
+- `README.md` is the sole source for installation, usage, user-visible features, limitations, and the API. Update it when behavior, interfaces, state format, or startup arguments change.
+- Factory runtime defaults live in `core/standards/builtin.py` and user overrides in `data/defaults.json`. Keep specific amounts in those sources.
+- Record plans and open work, verification evidence, and manual or long-running operations in their respective plan, validation report, and operations documentation. Keep progress, bug history, and individual run results out of `AGENTS.md`.

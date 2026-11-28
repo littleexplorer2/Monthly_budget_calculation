@@ -1,5 +1,5 @@
-/* 行程区间归一化、编辑与列表。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Itinerary range normalization, editing, and lists.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -8,7 +8,7 @@
     create({ calendar: calendarModule, feedback: feedbackModule, locations: locationsModule, monthly: monthlyModule, persistence: persistenceModule, shared: sharedModule, state: stateModule }, service = {}) {
       const { state } = stateModule;
 
-      /** 同一天只属于一个地点：更短的日期段优先，避免香港大段盖住深圳空隙 */
+      /** Assign each day to one location. Shorter ranges take priority so a long Hong Kong stay does not cover shorter Shenzhen stays. */
       function exclusiveItineraryMonth(month) {
         if (!month || typeof month !== 'object') return {};
         const owners = new Map();
@@ -56,7 +56,7 @@
       }
 
       /* --------------------------------------------------------------------------
-       * 行程访问（按月份索引）
+       * Itineraries indexed by month
        * ------------------------------------------------------------------------ */
       function currentItinerary() {
         const entity = state.monthsByKey[monthlyModule.monthKey()];
@@ -71,11 +71,11 @@
 
       function addRange(location, start, end) {
         const wanted = sharedModule.iterDays(start, end);
-        if (!wanted.length) { feedbackModule.toast('日期无效', 'warn'); return; }
+        if (!wanted.length) { feedbackModule.toast('Invalid dates', 'warn'); return; }
         const blocked = service.daysOwnedByOthers(location);
         const free = wanted.filter((day) => !blocked.has(day));
         if (!free.length) {
-          feedbackModule.toast('这些日期已属于其他地点，请先删除原行程再改', 'warn');
+          feedbackModule.toast('These dates already belong to another location. Remove the existing dates first.', 'warn');
           return;
         }
         const pieces = sharedModule.rangesFromDays(free);
@@ -88,7 +88,7 @@
           itin[location].push(piece);
           added += 1;
         }
-        if (!added) { feedbackModule.toast('该时间段已存在', 'warn'); return; }
+        if (!added) { feedbackModule.toast('This date range already exists.', 'warn'); return; }
         const skipped = wanted.length - free.length;
         persistenceModule.saveState(['itinerary']);
         calendarModule.renderCalendar();
@@ -96,14 +96,14 @@
         const label = pieces.map((p) => `${p.start} ~ ${p.end}`).join('，');
         feedbackModule.toast(
           skipped
-            ? `已添加 ${locationsModule.locName(location)}：${label}（已跳过 ${skipped} 天，那些日期属于其他地点）`
-            : `已添加 ${locationsModule.locName(location)}：${label}`,
+            ? `Added ${locationsModule.displayLocationName(location)} for ${label}. Days skipped because they belong to another location: ${skipped}.`
+            : `Added ${locationsModule.displayLocationName(location)} for ${label}.`,
           'success'
         );
       }
 
       /* --------------------------------------------------------------------------
-       * 行程清单
+       * Itinerary list
        * ------------------------------------------------------------------------ */
       function renderItinerary() {
         const itin = service.currentItinerary();
@@ -111,28 +111,28 @@
         const locs = Object.keys(itin).filter((loc) => itin[loc].length);
 
         if (!locs.length) {
-          container.innerHTML = '<p class="empty">本月暂无行程。请在左侧选择地点，然后在日历上点击两个日期添加时间段（也可使用下方的日期输入框）。</p>';
+          container.innerHTML = '<p class="empty">No itinerary for this month. Choose a location and select two dates on the calendar, or enter the dates below it.</p>';
         } else {
           let html = '';
           for (const loc of locs) {
             const meta = state.meta.locations.find((l) => l.key === loc) || {};
             const ranges = itin[loc];
             const totalDays = ranges.reduce((acc, r) => acc + sharedModule.daysBetween(r.start, r.end), 0);
-            const typeLabel = (meta.category === 'travel') ? '旅居' : '定居';
+            const typeLabel = (meta.category === 'travel') ? 'Travel' : 'Residence';
             html += `<div class="itin-group" data-loc="${sharedModule.esc(loc)}" style="${locationsModule.locColorVars(loc)}">
               <div class="itin-head">
                 <i class="chip-dot"></i>
-                <span class="itin-name">${sharedModule.esc(meta.name || loc)}</span>
+                <span class="itin-name">${sharedModule.esc(locationsModule.displayLocationName(loc, meta.name || loc))}</span>
                 <span class="itin-sub">${sharedModule.esc(loc)} · ${sharedModule.esc(meta.currency || '')} · ${typeLabel}</span>
-                <span class="itin-days">共 ${totalDays} 天</span>
-                <button class="link danger" data-action="clear-loc" data-loc="${sharedModule.esc(loc)}">清空</button>
+                <span class="itin-days">Days in total: ${totalDays}</span>
+                <button class="link danger" data-action="clear-loc" data-loc="${sharedModule.esc(loc)}">Clear</button>
               </div>
               <ul class="itin-ranges">`;
             ranges.forEach((r, idx) => {
               html += `<li>
                 <span>${sharedModule.esc(r.start)} ~ ${sharedModule.esc(r.end)}</span>
-                <span class="range-days">${sharedModule.daysBetween(r.start, r.end)} 天</span>
-                <button class="link danger" data-action="del-range" data-loc="${sharedModule.esc(loc)}" data-idx="${idx}">删除</button>
+                <span class="range-days">${sharedModule.daysBetween(r.start, r.end)} days</span>
+                <button class="link danger" data-action="del-range" data-loc="${sharedModule.esc(loc)}" data-idx="${idx}">Delete</button>
               </li>`;
             });
             html += '</ul></div>';
@@ -144,7 +144,7 @@
           (acc, loc) => acc + itin[loc].reduce((a, r) => a + sharedModule.daysBetween(r.start, r.end), 0), 0
         );
         sharedModule.$('#itinerary-summary').innerHTML = locs.length
-          ? `本月共 <b>${totalDays}</b> 天行程，覆盖 <b>${locs.length}</b> 个地点`
+          ? `This month covers <b>${totalDays}</b> days across <b>${locs.length}</b> locations.`
           : '';
       }
 

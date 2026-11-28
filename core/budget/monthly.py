@@ -1,4 +1,4 @@
-"""月度预算算法；标准由应用层传入，底层不持有用户状态。"""
+"""Monthly budget calculations use budget standards supplied by the application."""
 
 import math
 
@@ -8,19 +8,19 @@ from core.rates import valid_rate_series
 from core.standards import resolve_standards
 
 def _rates_for_dates(rates_dict, currency, dates):
-    """从完整行情轴上为目标日期取值；只填补轴内缺口，不向边界外推。"""
+    """Read rates for the requested dates, filling gaps within the series bounds."""
     values = valid_rate_series(rates_dict, currency)
     target = pd.DatetimeIndex(pd.to_datetime(dates)).normalize()
     unique_target = target.unique().sort_values()
     outside = unique_target[(unique_target < values.index.min()) | (unique_target > values.index.max())]
     if len(outside):
         missing = outside.strftime("%Y-%m-%d").tolist()
-        raise ValueError(f"币种 {currency} 的汇率不覆盖行程日：{', '.join(missing[:3])}")
+        raise ValueError(f"Exchange rates for {currency} do not cover these itinerary dates: {', '.join(missing[:3])}")
     completed_axis = values.index.union(unique_target).unique().sort_values()
     completed = values.reindex(completed_axis).ffill().reindex(target)
     if completed.isna().any():
         missing = target[completed.isna()].strftime("%Y-%m-%d").tolist()
-        raise ValueError(f"币种 {currency} 缺少行程日汇率：{', '.join(missing[:3])}")
+        raise ValueError(f"Exchange rates for {currency} are missing on these itinerary dates: {', '.join(missing[:3])}")
     return completed
 
 
@@ -28,45 +28,45 @@ def _average_rate(rates_dict, currency):
     values = valid_rate_series(rates_dict, currency)
     average = float(values.mean())
     if not math.isfinite(average) or average <= 0:
-        raise ValueError(f"币种 {currency} 没有可用的平均汇率")
+        raise ValueError(f"No valid average exchange rate is available for {currency}")
     return average
 
 
 def calculate_travel_budget(itinerary, region, year, month,
                             standards_override=None, rates_dict=None,
                             resolved_standards=None, *, standards_snapshot=None):
-    """根据行程安排与各地预算标准，精确计算本月多币种折合人民币的总预算。
+    """Calculate the monthly total in CNY from the itinerary and location budget standards.
 
-    standards_override：可选，本次计算专用的预算标准覆盖（结构见 resolve_standards），
-    默认 None 时使用显式传入的 standards_snapshot。
-    rates_dict：必须由调用方传入 {currency: pd.Series} 汇率；本模块不下载行情。
-    resolved_standards：Web 层为展开行程已解析出的同一份标准快照；传入后不再
-    二次解析标准。底层不读取用户默认值文件或应用层运行时状态。
+    Use standards_override for this calculation only. See resolve_standards for its structure.
+    If it is None, use the explicit standards_snapshot.
+    The caller must supply rates_dict as a mapping of currency codes to pandas Series.
+    Pass resolved_standards to reuse the exact snapshot the Web layer used to expand the itinerary.
+    All standards and rates come from explicit inputs.
     """
-    # 0. 解析本次计算的预算标准（覆盖合并到默认标准，不修改默认值）
+    # Resolve budget standards. Overrides apply to a copy of the defaults.
     if resolved_standards is None:
         if standards_snapshot is None:
-            raise ValueError("月度计算需要显式传入 standards_snapshot 或 resolved_standards")
+            raise ValueError("Monthly calculation requires an explicit standards_snapshot or resolved_standards")
         resolved_standards = resolve_standards(
             standards_override, defaults_snapshot=standards_snapshot,
         )
     if not isinstance(resolved_standards, (tuple, list)) or len(resolved_standards) != 5:
-        raise ValueError("resolved_standards 必须是 resolve_standards 返回的 5 元组")
+        raise ValueError("resolved_standards must be the five-element tuple from resolve_standards")
     variable_std, fixed_std, travel_std, loc_registry, extra_std = resolved_standards
     if rates_dict is None:
-        raise ValueError("月度计算需要显式传入 rates_dict 汇率数据")
+        raise ValueError("Monthly calculation requires explicit rates_dict exchange rates")
 
-    # 1. 解析行程数据
+    # Parse the itinerary.
     df_itinerary = pd.DataFrame(itinerary)
     required_columns = {"date", "location", "is_travel"}
     missing_columns = required_columns - set(df_itinerary.columns)
     if missing_columns:
-        raise ValueError(f"行程缺少字段：{', '.join(sorted(missing_columns))}")
+        raise ValueError(f"The itinerary is missing required fields: {', '.join(sorted(missing_columns))}")
     try:
         df_itinerary["date"] = pd.to_datetime(df_itinerary["date"], errors="raise").dt.normalize()
         month_start = pd.Timestamp(year=year, month=month, day=1)
     except (TypeError, ValueError) as exc:
-        raise ValueError("行程日期或计算年月无效") from exc
+        raise ValueError("Invalid itinerary date or budget year and month") from exc
     month_end = month_start + pd.offsets.MonthEnd(1)
     outside_month = df_itinerary.loc[
         (df_itinerary["date"] < month_start) | (df_itinerary["date"] > month_end),
@@ -74,24 +74,24 @@ def calculate_travel_budget(itinerary, region, year, month,
     ]
     if not outside_month.empty:
         dates = outside_month.dt.strftime("%Y-%m-%d").drop_duplicates().tolist()
-        raise ValueError(f"行程包含计算月份以外的日期：{', '.join(dates[:3])}")
+        raise ValueError(f"The itinerary contains dates outside the budget month: {', '.join(dates[:3])}")
 
-    # 2. 校验涉及的地点（注册表含自定义地点）。
+    # Check itinerary locations against the registry, which includes custom locations.
     visited_locations = df_itinerary["location"].unique()
     for loc in visited_locations:
         if loc not in loc_registry:
-            raise ValueError(f"未知地点：{loc}（可先在页面「新建预算标准」中添加）")
+            raise ValueError(f"Unknown location {loc}. Add it in the Add Budget Standard dialog.")
 
-    # 4. 按地点汇总天数，计算可变预算（按居住天数逐日换算）
+    # Group days by location and convert each day's variable budget to CNY.
     total_variable_rmb = 0.0
     variable_details = []
 
     if df_itinerary["date"].isna().any() or not df_itinerary["is_travel"].isin([True, False]).all():
-        raise ValueError("行程必须包含有效日期和定居／旅居标记")
+        raise ValueError("The itinerary must contain valid dates and travel or residence flags")
     for (is_travel, loc), group in df_itinerary.groupby(["is_travel", "location"]):
         standards = travel_std if is_travel else variable_std
         if loc not in standards:
-            raise ValueError(f"地点 {loc} 的行程类型与预算标准不一致")
+            raise ValueError(f"The itinerary type for {loc} does not match its budget standard")
         currency, value = next(iter(standards[loc].items()))
         daily = value["daily"] if is_travel else value
         day_count = len(group)
@@ -101,7 +101,7 @@ def calculate_travel_budget(itinerary, region, year, month,
             daily_rates = _rates_for_dates(rates_dict, currency, group["date"])
             cny_cost = float((daily_rates * daily).sum())
         if not math.isfinite(local_cost) or not math.isfinite(cny_cost):
-            raise ValueError(f"地点 {loc} 的月度金额超出有限数范围")
+            raise ValueError(f"The monthly amount for {loc} exceeds the finite numeric range")
         total_variable_rmb += cny_cost
         variable_details.append({
             "location": loc,
@@ -113,7 +113,7 @@ def calculate_travel_budget(itinerary, region, year, month,
             "variable_cost_rmb": round(cny_cost, 2),
         })
 
-    # 5. 计算每月固定费用（按内地/境外每月只计算一次）
+    # Count fixed costs once per month for the selected region.
     total_fixed_rmb = 0.0
     fixed_details = []
 
@@ -134,9 +134,9 @@ def calculate_travel_budget(itinerary, region, year, month,
             "rmb_cost": round(monthly_rmb, 2)
         })
 
-    # 5.2 额外预算（各币种月额 × 当月平均汇率，每月只计算一次；金额为 0 的币种不计入）
-    #     额外预算单独放进 extra_details，供界面与固定预算分开展示；
-    #     金额仍计入 total_fixed_rmb / 固定费用合计，总预算与旧存档数值保持不变。
+    # Count extra costs once per month at average rates, skipping zero amounts.
+    # Include extra_details for a separate display.
+    # The fixed-cost subtotal still includes extra costs for compatibility with saved results.
     total_extra_rmb = 0.0
     extra_details = []
     for curr, monthly_local in extra_std.items():
@@ -156,7 +156,7 @@ def calculate_travel_budget(itinerary, region, year, month,
             "rmb_cost": round(monthly_rmb, 2)
         })
 
-    # 6. 旅居地点的once费用（每个地点当月仅计算一次）
+    # Count each travel location's one-time cost once per month.
     travel_locs = df_itinerary[df_itinerary["is_travel"] == True]["location"].unique()
     for loc in travel_locs:
         budget_standard = travel_std[loc]
@@ -179,10 +179,10 @@ def calculate_travel_budget(itinerary, region, year, month,
             "rmb_cost": round(once_rmb, 2)
         })
 
-    # 7. 汇总所有费用
+    # Add all costs.
     grand_total_rmb = total_variable_rmb + total_fixed_rmb
     if not math.isfinite(grand_total_rmb):
-        raise ValueError("月度预算合计超出有限数范围")
+        raise ValueError("The monthly budget total exceeds the finite numeric range")
 
     return {
         "summary": {
@@ -190,7 +190,7 @@ def calculate_travel_budget(itinerary, region, year, month,
             "居住区域": region,
             "可变费用合计(人民币)": round(total_variable_rmb, 2),
             "固定费用合计(人民币)": round(total_fixed_rmb, 2),
-            # 固定费用合计里属于额外预算的部分，供界面把额外预算与固定预算分开显示
+            # Part of the fixed-cost subtotal attributable to the extra budget.
             "额外预算合计(人民币)": round(total_extra_rmb, 2),
             "总预算(人民币)": round(grand_total_rmb, 2)
         },

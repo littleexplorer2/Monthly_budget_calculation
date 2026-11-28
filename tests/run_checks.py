@@ -1,6 +1,6 @@
-"""在项目内临时副本运行全部检查，不复制或写入真实 data/。
+"""Run checks in an isolated project copy that omits user data.
 
-用法：python tests/run_checks.py [--browser]
+Run with python tests/run_checks.py [--browser].
 """
 
 from __future__ import annotations
@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--browser", action="store_true", help="同时运行独立浏览器布局检查")
+    parser.add_argument("--browser", action="store_true", help="Also run the independent browser layout checks")
     args = parser.parse_args()
     node = shutil.which("node")
     if not node:
-        print("未找到 Node.js，前端检查无法执行。", file=sys.stderr)
+        print("The frontend checks require Node.js. Install it and run the checks again.", file=sys.stderr)
         return 1
     scratch = ROOT / ".scratch"
     scratch.mkdir(exist_ok=True)
@@ -54,7 +54,7 @@ def main() -> int:
             result = subprocess.run(command, cwd=project, env=env, check=False)
             if result.returncode:
                 return result.returncode
-    print("\n所有已选择的检查通过；临时项目副本已清理。")
+    print("\nAll selected checks passed. The temporary project copy was removed.")
     return 0
 
 

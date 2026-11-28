@@ -1,4 +1,4 @@
-"""命令行启动参数与本机服务启动。"""
+"""Command-line options and startup for the local Web service."""
 
 from __future__ import annotations
 
@@ -17,24 +17,24 @@ from application import state as app_state
 
 
 def _ensure_console_utf8() -> None:
-    """Windows 控制台默认 GBK，重配置为 UTF-8 保证中文正常输出。"""
+    """Configure UTF-8 console output, including user-supplied names and paths."""
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8")
-            except Exception:  # noqa: BLE001 - 重配置失败不影响功能
+            except Exception:  # noqa: BLE001 - the service can run with the existing console encoding.
                 pass
 
 
 def _assert_port_available(host: str, port: int) -> None:
-    """在输出成功信息或打开浏览器前检查监听地址。"""
+    """Check the listener before reporting success or opening the browser."""
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as probe:
         try:
             probe.bind((host, port))
         except OSError as exc:
             raise RuntimeError(
-                f"无法监听 {host}:{port}；端口可能已被占用，请关闭旧服务或使用 --port。"
+                f"Could not listen on {host}:{port}. The port may already be in use. Stop the earlier server or use --port."
             ) from exc
 
 
@@ -42,24 +42,24 @@ def _assert_loopback_host(host: str) -> None:
     candidate = str(host).strip().lower()
     if candidate in app_config.LOOPBACK_HOSTS:
         return
-    raise RuntimeError("本工具只允许监听回环地址（127.0.0.1、::1 或 localhost）")
+    raise RuntimeError("Monthly Budget only listens on loopback addresses (127.0.0.1, ::1, or localhost)")
 
 
 
 def main() -> None:
     _ensure_console_utf8()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    parser = argparse.ArgumentParser(description="多币种旅行预算计算器 Web 版")
-    parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认仅本机）")
-    parser.add_argument("--port", type=int, default=8123, help="监听端口（默认 8123）")
+    parser = argparse.ArgumentParser(description="Monthly Budget, a local multicurrency budget app")
+    parser.add_argument("--host", default="127.0.0.1", help="Listen address (defaults to this computer only)")
+    parser.add_argument("--port", type=int, default=8123, help="Listen port (default 8123)")
     parser.add_argument("--open", dest="open_browser", action="store_true", default=True,
-                        help="启动后自动在浏览器中打开（默认开启）")
+                        help="Open the app in a browser after startup (enabled by default)")
     parser.add_argument("--no-open", dest="open_browser", action="store_false",
-                        help="启动后不自动打开浏览器")
+                        help="Skip opening a browser after startup")
     parser.add_argument("--no-autoshutdown", action="store_true",
-                        help="关闭浏览器页面时不自动停止服务（服务常驻，需手动 Ctrl+C 停止）")
+                        help="Keep the server running after browser tabs close. Press Ctrl+C to stop it.")
     parser.add_argument("--autoshutdown-grace", type=float, default=2.0,
-                        help="最后一个页面关闭后等待的宽限期秒数（默认 2，允许刷新重新注册）")
+                        help="Seconds to wait for the last tab to reconnect after closing (default 2)")
     args = parser.parse_args()
 
     try:
@@ -68,10 +68,10 @@ def main() -> None:
             args.host = "::1"
         _assert_loopback_host(args.host)
         if not 1 <= args.port <= 65535:
-            raise RuntimeError("端口必须为 1 至 65535 的整数")
+            raise RuntimeError("The port must be an integer from 1 to 65535")
         _assert_port_available(args.host, args.port)
     except RuntimeError as exc:
-        parser.exit(3, f"错误：{exc}\n")
+        parser.exit(3, f"Error: {exc}\n")
 
     app_lifecycle.configure(auto_shutdown=not args.no_autoshutdown, grace=args.autoshutdown_grace)
     host = f"[{args.host}]" if ":" in args.host else args.host
@@ -98,14 +98,14 @@ def main() -> None:
 
 def _print_startup(args, url, migration):
     print("=" * 60)
-    print("多币种旅行预算计算器 Web 版已启动")
-    print(f"地址：{url}")
+    print("Monthly Budget is running")
+    print(f"Open {url}")
     if app_defaults.defaults_are_customized():
-        print("默认预算标准：data/defaults.json（用户保存）")
+        print("Using saved budget standards from data/defaults.json")
     else:
-        print("默认预算标准：core/standards/builtin.py 出厂值")
+        print("Using built-in budget standards from core/standards/builtin.py")
     if app_defaults.defaults_load_error():
-        print(f"警告：{app_defaults.defaults_load_error()}")
+        print(f"Warning: {app_defaults.defaults_load_error()}")
     months, month_errors = app_state.scan_months()
     global_state = app_state.load_global()
     itin_months = [
@@ -113,27 +113,27 @@ def _print_startup(args, url, migration):
         if any(document.get("itinerary", {}).values())
     ]
     if migration.get("migrated"):
-        print(f"状态迁移：已完成 v1 → v2（{migration.get('months', 0)} 个月份）")
-        print(f"迁移报告：{migration.get('report')}")
-    print(f"月份实体：data/months/（{len(months)} 个月，{len(itin_months)} 个有行程）")
+        print(f"Migrated state from v1 to v2 ({migration.get('months', 0)} months)")
+        print(f"Migration report at {migration.get('report')}")
+    print(f"Monthly data in data/months/ ({len(months)} months, {len(itin_months)} with itineraries)")
     if month_errors:
-        print(f"警告：{len(month_errors)} 个月份文件损坏，已隔离；请从最新完整备份核对恢复：")
+        print(f"Warning: Isolated {len(month_errors)} corrupt month files. Review the latest complete backup before restoring.")
         for filename, message in sorted(month_errors.items()):
             print(f"  - {filename}: {message}")
-    print(f"全局数据：data/global.json（修订 {global_state['revision']}）")
-    print(f"汇率缓存：data/rates/（{len(app_rates.list_rate_months())} 个月）")
-    print(f"退出备份：{app_config.BACKUP_DIR}（稳定状态只保留最新完整版本，不参与预算计算）")
+    print(f"Global state in data/global.json (revision {global_state['revision']})")
+    print(f"Exchange rate cache in data/rates/ ({len(app_rates.list_rate_months())} months)")
+    print(f"Shutdown backups in {app_config.BACKUP_DIR}. Only the latest complete backup is kept after transactions finish.")
     if not itin_months:
-        print("提示：行程仍为空；可在预算页确认新增月份后录入行程。")
+        print("To add an itinerary, confirm a new month on the Budget page.")
     if args.open_browser:
-        print("即将自动打开浏览器")
+        print("Opening the browser")
     if app_lifecycle.settings()["enabled"]:
         if app_lifecycle.settings()["grace"] > app_lifecycle.SHUTDOWN_FLUSH_SECONDS:
-            print(f"自动关闭：关闭页面后约 {app_lifecycle.settings()['grace']:g} 秒停止服务并释放端口")
+            print(f"After the last tab closes, the server stops and releases the port in about {app_lifecycle.settings()['grace']:g} seconds.")
         else:
-            print("自动关闭：关闭页面后保存数据、停止服务并释放端口")
-        print(f"自动关闭兜底：浏览器漏发关闭事件时，失联约 {app_lifecycle.TAB_LEASE_SECONDS:g} 秒后停止服务")
+            print("After the last tab closes, the server saves data, stops, and releases the port.")
+        print(f"If the browser misses the close event, the server stops after about {app_lifecycle.TAB_LEASE_SECONDS:g} seconds without a heartbeat.")
     else:
-        print("自动关闭：已禁用（--no-autoshutdown），请手动 Ctrl+C 停止服务")
-    print("按 Ctrl+C 停止服务")
+        print("Automatic shutdown is disabled (--no-autoshutdown).")
+    print("Press Ctrl+C to stop the server.")
     print("=" * 60)

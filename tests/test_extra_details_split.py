@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""计算引擎回归测试：额外预算必须与固定预算分开明细，且合计与总预算不变。
+"""Keep extra budget details separate while preserving the fixed and grand totals.
 
-背景：额外预算原先混在 fixed_details 里（type="额外预算"），结果页把它和固定预算行
-排在同一张表。现在引擎把额外预算单独放进 extra_details，本测试锁住这个结构，
-并顺带核对 summary 的合计（额外预算仍计入「固定费用合计」，总预算不变）。
+The results page displays extra costs from their own detail array.
+The tests verify the structure and confirm that the fixed subtotal still
+includes extra costs.
 
-预算标准通过 standards_override 的 _snapshot 传入，不依赖 data/defaults.json，
-也不会写任何 data/ 文件。
+Pass a standards_override snapshot so the tests use synthetic budget
+standards and leave the project data directory untouched.
 """
 import copy
 import unittest
@@ -27,7 +27,7 @@ STANDARDS_SNAPSHOT = {
     "_currency_names": {},
 }
 
-# 整月常量汇率，便于手算核对
+# Use constant monthly rates so the totals can be verified by hand.
 RATES = {"CNY": 1.0, "USD": 7.0}
 
 
@@ -86,7 +86,7 @@ class ExtraDetailsSplitTests(unittest.TestCase):
         )
         with mock.patch.object(
                 monthly, "resolve_standards",
-                side_effect=AssertionError("不得二次读取运行时默认值")):
+                side_effect=AssertionError("Unexpected second read of the runtime defaults")):
             result = monthly.calculate_travel_budget(
                 _itinerary(), "Mainland", 2026, 9,
                 standards_override=STANDARDS_SNAPSHOT,
@@ -107,14 +107,14 @@ class ExtraDetailsSplitTests(unittest.TestCase):
         self.assertEqual(snapshot, before)
 
     def test_core_cannot_implicitly_read_user_default_standards(self):
-        with self.assertRaisesRegex(ValueError, "显式传入"):
+        with self.assertRaisesRegex(ValueError, "requires an explicit standards_snapshot or resolved_standards"):
             monthly.calculate_travel_budget(
                 _itinerary(), "Mainland", 2026, 9,
                 rates_dict=_rates_dict(),
             )
 
     def test_core_cannot_implicitly_download_rates(self):
-        with self.assertRaisesRegex(ValueError, "显式传入 rates_dict"):
+        with self.assertRaisesRegex(ValueError, "requires explicit rates_dict exchange rates"):
             monthly.calculate_travel_budget(
                 _itinerary(), "Mainland", 2026, 9,
                 standards_snapshot=STANDARDS_SNAPSHOT,

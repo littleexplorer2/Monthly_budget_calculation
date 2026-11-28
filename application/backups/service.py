@@ -1,4 +1,4 @@
-"""发布可恢复的用户数据快照，并在事务提交后只保留最新完整版本。"""
+"""Publish restorable snapshots and keep the latest complete backup after transactions commit."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from core.storage import atomic_write_text
 
 
 BACKUP_FORMAT_VERSION = 2
-# 公开常量只描述权威数据类别；实际文件集合由 _authoritative_data_files
-# 在同一把状态锁内解析，月份实体可以动态增减。
+# Public constants define authoritative data categories. Resolve the actual
+# file set under the state lock because month entities can be added or removed.
 BACKUP_DATA_FILES = ("global.json", "months/*.json", "defaults.json")
 _BACKUP_ID_RE = re.compile(r"[A-Za-z0-9._+-]{1,200}")
 _MONTH_BACKUP_PATH_RE = re.compile(r"data/months/(\d{4}-(?:0[1-9]|1[0-2]))\.json")
@@ -41,9 +41,9 @@ def _validated_json_object(path: Path) -> dict:
     try:
         value = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        raise ValueError(f"拒绝备份损坏的 JSON 文件：{path.name}（{exc}）") from exc
+        raise ValueError(f"Cannot back up corrupt JSON in {path.name} ({exc})") from exc
     if not isinstance(value, dict):
-        raise ValueError(f"拒绝备份顶层不是对象的 JSON 文件：{path.name}")
+        raise ValueError(f"The JSON file {path.name} must contain a top-level object to be backed up")
     return value
 
 
@@ -58,7 +58,7 @@ def _snapshot_name(created_at: dt.datetime, token: str) -> str:
 
 
 def _authoritative_data_files() -> list[Path]:
-    """返回当前存储代际的权威 JSON；从不包含缓存或本机 legacy 归档。"""
+    """Return authoritative JSON files for the current storage version, excluding caches and local legacy archives."""
     data_dir = app_config.DATA_DIR
     global_file = data_dir / "global.json"
     files: list[Path] = []
@@ -66,15 +66,15 @@ def _authoritative_data_files() -> list[Path]:
         files.append(global_file)
         months_dir = data_dir / "months"
         if _is_link(months_dir):
-            raise ValueError("月份目录不能是链接")
+            raise ValueError("The months directory must be a regular directory")
         if months_dir.exists():
             for path in sorted(months_dir.glob("*.json")):
                 if (_is_link(path) or not path.is_file()
                         or not _MONTH_BACKUP_PATH_RE.fullmatch("data/months/" + path.name)):
-                    raise ValueError(f"月份目录包含未识别文件，请先移出并保留：{path.name}")
+                    raise ValueError(f"The months directory contains an unrecognized file ({path.name}). Move it elsewhere and keep it.")
                 files.append(path)
     else:
-        # 只供尚未迁移的启动前备份使用；v2 运行时不读取该文件。
+        # Include v1 only for a pre-migration startup backup. v2 runtime ignores that file.
         legacy_state = data_dir / "app-state.json"
         if legacy_state.is_file():
             files.append(legacy_state)
@@ -85,7 +85,7 @@ def _authoritative_data_files() -> list[Path]:
 
 
 def _current_authoritative_paths() -> list[Path]:
-    """为恢复 CAS 计算当前原始字节集合，损坏/未完成的存储也必须可参与。"""
+    """Gather current raw bytes for restore concurrency checks, including corrupt or incomplete storage."""
     data_dir = app_config.DATA_DIR
     candidates: list[Path] = []
     for name in ("global.json", "defaults.json", "app-state.json"):
@@ -99,11 +99,11 @@ def _current_authoritative_paths() -> list[Path]:
 
 
 def current_data_token() -> str:
-    """返回覆盖损坏文件原始字节的存储令牌，用于显式恢复的乐观并发保护。"""
+    """Return a token over the current raw bytes to detect concurrent changes before an explicit restore."""
     digest = hashlib.sha256()
     for path in _current_authoritative_paths():
         if _path_contains_symlink(app_config.DATA_DIR, path):
-            raise ValueError("当前数据包含链接，请先将权威文件放回数据目录")
+            raise ValueError("The current state contains links. Move the authoritative files back into the data directory.")
         relative = path.relative_to(app_config.DATA_DIR).as_posix().encode("utf-8")
         payload = path.read_bytes()
         digest.update(len(relative).to_bytes(4, "big"))
@@ -115,21 +115,21 @@ def current_data_token() -> str:
 
 def _backup_directory(snapshot_id: str) -> Path:
     if not isinstance(snapshot_id, str) or not _BACKUP_ID_RE.fullmatch(snapshot_id):
-        raise ValueError("备份标识无效")
+        raise ValueError("Invalid backup identifier")
     if _is_link(app_config.BACKUP_DIR):
-        raise ValueError("备份根目录不能是符号链接")
+        raise ValueError("The backup root cannot be a symbolic link")
     root = app_config.BACKUP_DIR.resolve()
     raw_candidate = root / snapshot_id
     if _is_link(raw_candidate):
-        raise ValueError("备份目录不能是符号链接")
+        raise ValueError("The backup directory cannot be a symbolic link")
     candidate = raw_candidate.resolve()
     if candidate.parent != root or not candidate.is_dir():
-        raise ValueError("所选备份不存在")
+        raise ValueError("The selected backup does not exist")
     return candidate
 
 
 def _is_link(path: Path) -> bool:
-    # Windows 目录联接也会重定向到其它目录。
+    # Windows directory junctions also redirect to different directories.
     try:
         attributes = getattr(path.lstat(), "st_file_attributes", 0)
     except FileNotFoundError:
@@ -138,7 +138,7 @@ def _is_link(path: Path) -> bool:
 
 
 def _path_contains_symlink(root: Path, path: Path) -> bool:
-    """检查 root 之下从目标到根的任一组件是否为链接，不跟随链接读取。"""
+    """Check for links between the target and root without following them."""
     current = path
     while current != root:
         if _is_link(current):
@@ -156,81 +156,81 @@ def _file_stamp(info: os.stat_result) -> list[int]:
 
 def _inspect_snapshot(directory: Path, *, verify_payload=False, normalize_document=None,
                       require_stamp=False, verified_restore=None):
-    """已发布的历史文件只在确认恢复时打开，清理使用完整发布验真留下的文件标识。"""
+    """Read historical payloads on confirmed restore. Cleanup uses recorded file identities from publication."""
     manifest_path = directory / "manifest.json"
     if _is_link(manifest_path):
-        raise ValueError("备份清单不能是符号链接")
+        raise ValueError("The backup manifest cannot be a symbolic link")
     manifest = _validated_json_object(manifest_path)
     seal = directory / "manifest.sha256"
     if _is_link(seal) or (seal.exists() and not seal.is_file()):
-        raise ValueError("备份清单验真记录不是普通文件")
+        raise ValueError("The backup manifest verification record must be a regular file")
     if require_stamp or verify_payload:
         digest = _sha256(manifest_path)
         if seal.is_file():
             if seal.read_text(encoding="ascii").strip() != digest:
-                raise ValueError("备份清单与发布时的摘要不一致")
+                raise ValueError("The backup manifest does not match the digest recorded at publication")
         elif require_stamp and (verified_restore or {}).get("manifestDigest") != digest:
-            raise ValueError("旧备份缺少清单发布验真记录，保留原目录")
+            raise ValueError("The older backup lacks a manifest publication record. Keep the original directory.")
     entries = manifest.get("files")
     if not isinstance(entries, list):
-        raise ValueError("备份清单缺少 files 数组")
+        raise ValueError("The backup manifest is missing the files array")
     paths: list[str] = []
     documents = {}
     stamps = {}
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
-            raise ValueError(f"备份清单 files[{index}] 必须是对象")
+            raise ValueError(f"Backup manifest files[{index}] must be an object")
         relative = entry.get("path")
         if not isinstance(relative, str):
-            raise ValueError(f"备份清单 files[{index}].path 必须是字符串")
+            raise ValueError(f"Backup manifest files[{index}].path must be a string")
         is_v2_path = relative in {"data/global.json", "data/defaults.json"} \
             or _MONTH_BACKUP_PATH_RE.fullmatch(relative)
         is_v1_path = relative in {"data/app-state.json", "data/defaults.json"}
         if not is_v2_path and not is_v1_path:
-            raise ValueError(f"备份包含不受支持的路径：{relative!r}")
+            raise ValueError(f"The backup contains an unsupported path ({relative!r})")
         if relative in paths:
-            raise ValueError(f"备份清单路径重复：{relative}")
+            raise ValueError(f"The backup manifest contains a duplicate path ({relative})")
         source = directory.joinpath(*relative.split("/"))
         if _path_contains_symlink(directory, source) or not source.is_file():
-            raise ValueError(f"备份文件缺失或为符号链接：{relative}")
+            raise ValueError(f"Backup file {relative} is missing or a symbolic link")
         file_stat = source.stat()
         stamps[relative] = _file_stamp(file_stat)
         if require_stamp:
             expected = (verified_restore or {}).get("files", {}).get(relative, entry.get("verifiedFile"))
             if stamps[relative] != expected:
-                raise ValueError(f"备份文件缺少有效的发布验真记录或曾被改动：{relative}")
+                raise ValueError(f"Backup file {relative} lacks a valid publication record or was modified")
         expected_bytes = entry.get("bytes")
         if isinstance(expected_bytes, bool) or not isinstance(expected_bytes, int) \
                 or expected_bytes < 0 or file_stat.st_size != expected_bytes:
-            raise ValueError(f"备份文件大小与清单不一致：{relative}")
+            raise ValueError(f"Backup file {relative} differs in size from the manifest")
         digest = entry.get("sha256")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-            raise ValueError(f"备份清单摘要无效：{relative}")
+            raise ValueError(f"The backup manifest has an invalid digest for {relative}")
         if verify_payload:
             payload = source.read_bytes()
             if hashlib.sha256(payload).hexdigest() != digest.lower():
-                raise ValueError(f"备份文件摘要不匹配：{relative}")
+                raise ValueError(f"The digest for backup file {relative} does not match")
             try:
                 document = json.loads(payload.decode("utf-8-sig"))
             except (UnicodeError, ValueError) as exc:
-                raise ValueError(f"备份文件 JSON 损坏：{relative}") from exc
+                raise ValueError(f"Backup file {relative} contains corrupt JSON") from exc
             if not isinstance(document, dict):
-                raise ValueError(f"备份文件顶层必须是对象：{relative}")
+                raise ValueError(f"Backup file {relative} must contain a top-level object")
             documents[relative] = document
         paths.append(relative)
 
     data_directory = directory / "data"
     if _is_link(data_directory):
-        raise ValueError("备份 data 目录不能是符号链接")
+        raise ValueError("The backup data directory cannot be a symbolic link")
     expected_entries = {"manifest.json", "data", *paths}
     if seal.is_file():
         expected_entries.add("manifest.sha256")
     if any(path.startswith("data/months/") for path in paths):
         expected_entries.add("data/months")
-    # 清理只接管清单内的文件及其父目录，同目录中的未知内容须原样保留。
+    # Clean up only manifest files and their parents. Preserve unknown entries as found.
     for entry in directory.rglob("*"):
         if _is_link(entry) or entry.relative_to(directory).as_posix() not in expected_entries:
-            raise ValueError("备份数据目录与清单不一致，含未知文件或链接")
+            raise ValueError("The backup data directory differs from the manifest and contains unknown files or links")
 
     v2_paths = all(
         path in {"data/global.json", "data/defaults.json"}
@@ -256,11 +256,11 @@ def _inspect_snapshot(directory: Path, *, verify_payload=False, normalize_docume
     elif is_v1:
         kind = "legacy-v1"
         restorable = False
-        error = "旧版 v1 快照须使用对应旧版本在隔离目录中人工回滚"
+        error = "Restore a legacy v1 snapshot manually using the matching older version in a separate directory"
     else:
         kind = "unsupported"
         restorable = False
-        error = "快照格式不受当前整库恢复流程支持"
+        error = "The current full restore workflow does not support this snapshot format"
     if is_v2 and normalize_document is not None:
         documents = {path: normalize_document(path, raw) for path, raw in documents.items()}
     return {
@@ -277,11 +277,11 @@ def _inspect_snapshot(directory: Path, *, verify_payload=False, normalize_docume
 
 
 def list_data_backups() -> dict:
-    """只读清单列出备份；payload 仅在用户明确恢复后读取和验真。"""
+    """List backups from their manifests. Read and verify payloads on explicit restore."""
     entries = []
     root = app_config.BACKUP_DIR
     if _is_link(root):
-        raise ValueError("备份根目录不能是符号链接")
+        raise ValueError("The backup root cannot be a symbolic link")
     if root.is_dir():
         for directory in sorted(
                 (path for path in root.iterdir() if path.is_dir() or path.is_symlink()),
@@ -298,7 +298,7 @@ def list_data_backups() -> dict:
                     "kind": "symbolic-link",
                     "restorable": False,
                     "verification": "manifest-only",
-                    "error": "符号链接不属于受管备份，已拒绝读取",
+                    "error": "Symbolic links are excluded from managed backups",
                 })
                 continue
             try:
@@ -336,13 +336,13 @@ def load_restore_snapshot(snapshot_id: str, *, normalize_document) -> dict:
         directory, verify_payload=True, normalize_document=normalize_document,
     )
     if not info["restorable"]:
-        raise ValueError("所选备份不含可恢复的完整 v2 状态")
+        raise ValueError("The selected backup does not contain a complete, restorable v2 state")
     return {"id": snapshot_id, "manifest": manifest, "documents": documents,
             "verification": {"manifestDigest": _sha256(directory / "manifest.json"), "files": stamps}}
 
 
 def checkpoint_is_verified(path: Path) -> bool:
-    """检查受管快照的发布记录，仅访问清单和文件元数据。"""
+    """Check managed snapshot publication records using manifests and file metadata."""
     try:
         directory = _backup_directory(path.name)
         if path.absolute() != directory or not _GENERATED_ID_RE.fullmatch(path.name):
@@ -354,26 +354,26 @@ def checkpoint_is_verified(path: Path) -> bool:
 
 
 def enforce_backup_retention(*, latest_snapshot: Path, protected_snapshot_ids=(), verified_restore=None) -> dict:
-    """验证最新 v2 快照后删除其它已识别快照；未知或损坏目录保持原样。"""
+    """Verify the latest v2 snapshot before deleting recognized older snapshots. Preserve unknown or corrupt directories."""
     with _backup_operation_lock:
         if _is_link(app_config.BACKUP_DIR):
-            raise ValueError("备份根目录不能是符号链接")
+            raise ValueError("The backup root cannot be a symbolic link")
         root = app_config.BACKUP_DIR.resolve()
         latest_raw = Path(latest_snapshot)
         if _is_link(latest_raw):
-            raise ValueError("最新备份不能是符号链接")
+            raise ValueError("The latest backup cannot be a symbolic link")
         latest = latest_raw.resolve()
         if latest.parent != root or not latest.is_dir():
-            raise ValueError("最新备份不在受管备份目录中")
+            raise ValueError("The latest backup is outside the managed backup directory")
         info, _, _, _ = _inspect_snapshot(latest, require_stamp=True)
         if not info["restorable"]:
-            raise ValueError("最新快照缺少可恢复的 v2 状态")
+            raise ValueError("The latest snapshot lacks a restorable v2 state")
 
         protected = set()
         for value in protected_snapshot_ids or ():
             name = Path(value).name
             if not _BACKUP_ID_RE.fullmatch(name):
-                raise ValueError(f"受保护备份标识无效：{name!r}")
+                raise ValueError(f"Invalid protected backup identifier {name!r}")
             protected.add(name)
         keep = {latest.name, *protected}
         removed: list[str] = []
@@ -440,28 +440,28 @@ def create_data_backup(*, reason: str = "server-stopped", now: dt.datetime | Non
                        state_lock, defaults_lock, normalize_document,
                        legacy_v1_only: bool = False,
                        retention: str = "latest") -> Path | None:
-    """建立经校验的快照；稳定状态自动收敛为最新一份完整 v2 备份。
+    """Create a verified snapshot and retain the latest complete v2 backup in steady state.
 
-    备份只包含不可重建的用户状态和默认配置。``legacy_v1_only`` 仅供
-    v2 已发布但 v1 尚未归档的迁移续跑使用，强制保存 v1+defaults。
-    汇率缓存不属于权威用户数据，因而不复制。调用方可把
-    ``DATA_DIR`` / ``BACKUP_DIR`` 指向临时目录测试。迁移与恢复事务必须用
-    ``retention="defer"``，并在提交后调用 :func:`enforce_backup_retention`。
-    没有 ``global.json`` 或 v1 状态时返回 ``None``，避免清空后用仅含默认值
-    的不完整快照替换清空前的完整恢复点。
+    Snapshots contain authoritative user state and defaults. Use legacy_v1_only
+    to snapshot v1 and defaults when resuming after v2 publication but before archival.
+    The exchange rate cache is rebuildable. Tests can point DATA_DIR and BACKUP_DIR
+    to temporary directories. Migration and restore transactions must use
+    retention="defer" and call enforce_backup_retention after committing.
+    Return None when both global.json and v1 state are absent so a clear operation
+    cannot replace its restore point with a defaults-only snapshot.
     """
     if retention not in {"latest", "defer"}:
-        raise ValueError("备份保留模式必须是 latest 或 defer")
+        raise ValueError("Backup retention mode must be latest or defer")
     if legacy_v1_only and retention != "defer":
-        raise ValueError("v1 迁移快照必须延迟清理，直到迁移事务提交")
+        raise ValueError("Defer cleanup of v1 migration snapshots until the migration commits")
 
-    # 全部生产调用使用可重入的状态/默认锁。统一顺序为状态 -> 默认 -> 备份，
-    # 避免恢复/迁移已持有状态锁时与普通退出备份形成锁反转。
+    # Acquire reentrant locks in state, defaults, backup order to avoid deadlocks
+    # between shutdown backups and ongoing recovery or migration.
     with state_lock, defaults_lock, _backup_operation_lock:
         created_at = (now or dt.datetime.now().astimezone()).astimezone()
         backup_root = app_config.BACKUP_DIR
         if _is_link(backup_root):
-            raise ValueError("备份根目录不能是符号链接")
+            raise ValueError("The backup root cannot be a symbolic link")
         backup_root.mkdir(parents=True, exist_ok=True)
 
         token = uuid.uuid4().hex
@@ -473,12 +473,12 @@ def create_data_backup(*, reason: str = "server-stopped", now: dt.datetime | Non
 
         try:
             files = []
-            # 外层已按状态 -> 默认 -> 备份顺序持锁；复制、发布和清理期间
-            # 权威文件不能被替换，较旧捕获也不能在较新捕获之后发布。
+            # Hold the state, defaults, and backup locks through publication and cleanup.
+            # This prevents edits during capture and older captures publishing out of order.
             if legacy_v1_only:
                 legacy_state = app_config.DATA_DIR / "app-state.json"
                 if not legacy_state.is_file():
-                    raise ValueError("迁移续跑缺少 data/app-state.json，无法建立 v1 快照")
+                    raise ValueError("Cannot create a v1 snapshot while resuming migration without data/app-state.json")
                 sources = [legacy_state]
                 legacy_defaults = app_config.DATA_DIR / "defaults.json"
                 if legacy_defaults.is_file():
@@ -493,17 +493,17 @@ def create_data_backup(*, reason: str = "server-stopped", now: dt.datetime | Non
             if not has_v2 and not has_v1:
                 months_dir = app_config.DATA_DIR / "months"
                 if _is_link(months_dir) or (months_dir.is_dir() and any(months_dir.glob("*.json"))):
-                    raise ValueError("月份仍存在但缺少 global.json，无法创建完整备份")
+                    raise ValueError("Cannot create a complete backup while month data exists without global.json")
                 return None
             if retention == "latest" and not has_v2:
-                raise ValueError("旧版 v1 状态只能作为迁移事务快照，不能替换最新 v2 备份")
+                raise ValueError("Legacy v1 state supports migration snapshots only and cannot replace the latest v2 backup")
 
             pending.mkdir(parents=False, exist_ok=False)
             data_copy = pending / "data"
             data_copy.mkdir()
             for source in sources:
                 if _path_contains_symlink(app_config.DATA_DIR, source):
-                    raise ValueError(f"拒绝备份通过链接访问的文件：{source.name}")
+                    raise ValueError(f"Cannot back up {source.name} through a symbolic link")
                 relative = source.relative_to(app_config.DATA_DIR)
                 target = data_copy / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -535,16 +535,16 @@ def create_data_backup(*, reason: str = "server-stopped", now: dt.datetime | Non
                 pending, verify_payload=True, normalize_document=normalize_document,
             )
             if has_v2 and not info["restorable"]:
-                raise ValueError("新备份不含可恢复的完整 v2 状态")
+                raise ValueError("The new backup does not contain a complete, restorable v2 state")
             atomic_write_text(pending / "manifest.sha256", _sha256(pending / "manifest.json") + "\n")
             pending.rename(final)
             if retention == "latest":
                 cleanup = enforce_backup_retention(latest_snapshot=final)
                 if cleanup["cleanupPending"]:
-                    logger.warning("最新备份已发布，但旧备份仍待清理：%s", cleanup)
+                    logger.warning("The latest backup was published. Cleanup of older backups is pending (%s).", cleanup)
             return final
         except Exception:
-            # 只清理本次尚未发布的临时目录；已发布快照永远不会被此分支回退。
+            # Remove only this attempt's unpublished staging directory. Keep published snapshots.
             if pending.exists():
                 shutil.rmtree(pending)
             raise

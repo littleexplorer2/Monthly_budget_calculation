@@ -1,5 +1,5 @@
-/* 订阅项目逐月快照与固定预算月均汇总。
- * 订阅是固定预算的唯一金额来源；每个已存在月份保存独立快照。
+/* Monthly subscription snapshots and fixed budget totals.
+ * Subscriptions are the sole source of fixed budget amounts. Each saved month has a separate snapshot.
  */
 (function register(registry) {
   'use strict';
@@ -43,7 +43,7 @@
         if (Object.prototype.hasOwnProperty.call(meta, 'default_subscriptions_configured')) {
           return meta.default_subscriptions_configured === true;
         }
-        // 兼容尚未返回显式配置标记的旧服务端：出现目录字段即视为已配置。
+        // A subscription catalog counts as configured on older servers that omit the explicit flag.
         return Object.prototype.hasOwnProperty.call(meta, 'default_subscriptions');
       }
 
@@ -67,8 +67,8 @@
 
       function applicabilitySummary(item) {
         const appliesTo = service.normalizeAppliesTo(item);
-        if (appliesTo.Mainland && appliesTo.Overseas) return '内地 + 海外';
-        return appliesTo.Mainland ? '仅内地' : '仅海外';
+        if (appliesTo.Mainland && appliesTo.Overseas) return 'Mainland China + Overseas';
+        return appliesTo.Mainland ? 'Mainland China only' : 'Overseas only';
       }
 
       function applicabilityFieldHtml(item, fieldAttribute) {
@@ -77,12 +77,12 @@
           <input type="checkbox" ${fieldAttribute}="appliesTo" data-region="${region}"${appliesTo[region] ? ' checked' : ''}>
           <span>${label}</span>
         </label>`;
-        return `<div class="field-stack subscription-region-field"><span>适用预算</span>
+        return `<div class="field-stack subscription-region-field"><span>Budget Regions</span>
           <details class="subscription-region-picker">
             <summary>${service.applicabilitySummary(item)}</summary>
             <div class="subscription-region-menu">
-              ${checkbox('Mainland', '对内地预算使用')}
-              ${checkbox('Overseas', '对海外预算使用')}
+              ${checkbox('Mainland', 'For Mainland China')}
+              ${checkbox('Overseas', 'For Overseas')}
             </div>
           </details>
         </div>`;
@@ -94,7 +94,7 @@
         appliesTo[region] = !!checked;
         if (!appliesTo.Mainland && !appliesTo.Overseas) {
           if (element) element.checked = true;
-          feedbackModule.toast('订阅项目至少要适用于一个预算区域', 'warning');
+          feedbackModule.toast('Select at least one budget region for the subscription.', 'warning');
           return false;
         }
         item.appliesTo = appliesTo;
@@ -115,7 +115,7 @@
         };
       }
 
-      // 未联网或等待首次建月时，草稿只保存该页的显式编辑。继承由服务端 ensure 完成。
+      // An offline or pre-creation draft contains only edits made in this page. The server applies inheritance when it ensures the month.
       function mergeDraft(inherited, draft) {
         const retired = new Set([...(inherited.retiredIds ?? []), ...(draft.retiredIds ?? [])]);
         const items = new Map(inherited.items.map((item) => [item.id, item]));
@@ -124,7 +124,7 @@
         return { items: [...items.values()], retiredIds: [...retired] };
       }
 
-      /** 纯读取当前快照；渲染、汇总和打开默认弹窗都不得因此创建月份。 */
+      /** Read the current snapshot. Rendering, totaling, and opening defaults leave month creation to explicit actions. */
       function monthSnapshot(key = service.monthKey()) {
         const entity = state.monthsByKey && state.monthsByKey[key];
         const snapshot = entity && entity.subscriptions;
@@ -196,33 +196,33 @@
       }
 
       function itemHtml(item) {
-        const cycleLabel = item.cycle === 'yearly' ? '年付金额' : '月付金额';
+        const cycleLabel = item.cycle === 'yearly' ? 'Annual Amount' : 'Monthly Amount';
         return `<div class="subscription-row" data-subscription-id="${sharedModule.esc(item.id)}">
           <div class="subscription-row-primary">
             <div class="subscription-toggle-group">
-              <label class="subscription-toggle" title="取消后保留本月与更早月份，并从后续月份移除">
+              <label class="subscription-toggle" title="Turning this off keeps this and earlier months and removes the subscription from later months.">
                 <input type="checkbox" data-subscription-field="includeByDefault"${item.includeByDefault ? ' checked' : ''}>
-                <span>计入默认</span>
+                <span>Include by default</span>
               </label>
-              <label class="subscription-toggle" title="只决定该项目是否计入当前月份固定预算">
+              <label class="subscription-toggle" title="Controls whether this item counts toward the current month's fixed budget.">
                 <input type="checkbox" data-subscription-field="included"${item.included ? ' checked' : ''}>
-                <span>计入当月预算</span>
+                <span>Include this month</span>
               </label>
             </div>
-            <label class="field-stack subscription-name"><span>名称</span>
-              <input type="text" maxlength="120" data-subscription-field="name" value="${sharedModule.esc(item.name)}" aria-label="订阅名称">
+            <label class="field-stack subscription-name"><span>Name</span>
+              <input type="text" maxlength="120" data-subscription-field="name" value="${sharedModule.esc(item.name)}" aria-label="Subscription name">
             </label>
-            <button type="button" class="icon-delete" data-action="delete-subscription" title="删除本月订阅项目" aria-label="删除订阅项目">✕</button>
+            <button type="button" class="icon-delete" data-action="delete-subscription" title="Delete this month's subscription" aria-label="Delete subscription">✕</button>
           </div>
           <div class="subscription-row-fields">
-            <label class="field-stack"><span>周期</span>
-              <select data-subscription-field="cycle" aria-label="订阅周期">
-                ${service.option('monthly', '每月', item.cycle !== 'yearly')}
-                ${service.option('yearly', '每年', item.cycle === 'yearly')}
+            <label class="field-stack"><span>Cycle</span>
+              <select data-subscription-field="cycle" aria-label="Billing cycle">
+                ${service.option('monthly', 'Monthly', item.cycle !== 'yearly')}
+                ${service.option('yearly', 'Annual', item.cycle === 'yearly')}
               </select>
             </label>
             <label class="field-stack subscription-amount"><span>${cycleLabel}</span>
-              <input type="number" min="0" step="0.01" data-subscription-field="amount" value="${sharedModule.esc(item.amount)}" aria-label="订阅金额">
+              <input type="number" min="0" step="0.01" data-subscription-field="amount" value="${sharedModule.esc(item.amount)}" aria-label="Subscription amount">
             </label>
             ${service.applicabilityFieldHtml(item, 'data-subscription-field')}
           </div>
@@ -311,31 +311,31 @@
       }
 
       function defaultItemHtml(item) {
-        const cycleLabel = item.cycle === 'yearly' ? '年付金额' : '月付金额';
+        const cycleLabel = item.cycle === 'yearly' ? 'Annual Amount' : 'Monthly Amount';
         return `<div class="subscription-default-row" data-default-subscription-id="${sharedModule.esc(item.id)}">
-          <label class="field-stack subscription-name"><span>名称</span>
-            <input type="text" maxlength="120" data-default-subscription-field="name" value="${sharedModule.esc(item.name)}" aria-label="默认订阅名称">
+          <label class="field-stack subscription-name"><span>Name</span>
+            <input type="text" maxlength="120" data-default-subscription-field="name" value="${sharedModule.esc(item.name)}" aria-label="Default subscription name">
           </label>
-          <label class="field-stack"><span>币种</span>
-            <select data-default-subscription-field="currency" aria-label="默认订阅币种">
+          <label class="field-stack"><span>Currency</span>
+            <select data-default-subscription-field="currency" aria-label="Default subscription currency">
               ${sharedModule.EXTRA_CURRENCIES.map((currency) => service.option(currency, currency, item.currency === currency)).join('')}
             </select>
           </label>
-          <label class="field-stack"><span>周期</span>
-            <select data-default-subscription-field="cycle" aria-label="默认订阅周期">
-              ${service.option('monthly', '每月', item.cycle !== 'yearly')}
-              ${service.option('yearly', '每年', item.cycle === 'yearly')}
+          <label class="field-stack"><span>Cycle</span>
+            <select data-default-subscription-field="cycle" aria-label="Default billing cycle">
+              ${service.option('monthly', 'Monthly', item.cycle !== 'yearly')}
+              ${service.option('yearly', 'Annual', item.cycle === 'yearly')}
             </select>
           </label>
           <label class="field-stack subscription-amount"><span>${cycleLabel}</span>
-            <input type="number" min="0" step="0.01" data-default-subscription-field="amount" value="${sharedModule.esc(item.amount)}" aria-label="默认订阅金额">
+            <input type="number" min="0" step="0.01" data-default-subscription-field="amount" value="${sharedModule.esc(item.amount)}" aria-label="Default subscription amount">
           </label>
-          <label class="subscription-default" title="取消后从默认清单隐藏；已经保存的月份不改变">
+          <label class="subscription-default" title="Turning this off removes the item from the default list. Saved months keep their snapshots.">
             <input type="checkbox" data-default-subscription-field="includeByDefault"${item.includeByDefault ? ' checked' : ''}>
-            <span>计入默认</span>
+            <span>Include by default</span>
           </label>
           ${service.applicabilityFieldHtml(item, 'data-default-subscription-field')}
-          <button type="button" class="icon-delete" data-action="delete-default-subscription" title="从默认订阅中删除" aria-label="删除默认订阅项目">✕</button>
+          <button type="button" class="icon-delete" data-action="delete-default-subscription" title="Remove from defaults" aria-label="Delete default subscription">✕</button>
         </div>`;
       }
 
@@ -343,14 +343,14 @@
         const items = service.visibleDefaultDraftItems();
         const rows = items.length
           ? items.map(service.defaultItemHtml).join('')
-          : '<div class="subscription-empty"><strong>暂无默认订阅项目</strong><span>在这里建立的项目会出现在以后新建的月份中。</span></div>';
+          : '<div class="subscription-empty"><strong>No default subscriptions yet</strong><span>Items added here will appear in newly created months.</span></div>';
         return `<section class="defaults-section defaults-subscriptions-section">
           <div class="defaults-section-head">
-            <div><span class="eyebrow">02 · SUBSCRIPTIONS</span><h2>订阅项目管理</h2></div>
-            <button type="button" class="text-btn" data-action="add-default-subscription">＋ 新增默认订阅</button>
+            <div><span class="eyebrow">02 · SUBSCRIPTIONS</span><h2>Manage Subscriptions</h2></div>
+            <button type="button" class="text-btn" data-action="add-default-subscription">＋ Add Default Subscription</button>
           </div>
           <div class="subscription-default-column-hint" aria-hidden="true">
-            <span>项目</span><span>币种</span><span>周期</span><span>金额</span><span>计入默认</span><span>适用预算</span>
+            <span>Item</span><span>Currency</span><span>Cycle</span><span>Amount</span><span>Include by default</span><span>Budget Regions</span>
           </div>
           <div id="subscription-defaults-list" class="subscription-list">${rows}</div>
         </section>`;
@@ -359,7 +359,7 @@
       function addDefaultItem() {
         if (!state.defaultsDraft || !Array.isArray(state.defaultsDraft.subscriptions)) return null;
         const item = {
-          id: service.createId(), name: '新订阅', currency: 'CNY', cycle: 'monthly', amount: 0,
+          id: service.createId(), name: 'New subscription', currency: 'CNY', cycle: 'monthly', amount: 0,
           includeByDefault: true, appliesTo: { Mainland: true, Overseas: true },
         };
         state.defaultsDraft.subscriptions.push(item);
@@ -430,7 +430,7 @@
         const count = sharedModule.$('#subscription-count');
         if (count) {
           const selected = visibleItems.filter((item) => item.included).length;
-          count.textContent = `${selected} / ${visibleItems.length} 项计入本月`;
+          count.textContent = `${selected} / ${visibleItems.length} included this month`;
         }
         for (const currency of sharedModule.EXTRA_CURRENCIES) {
           const meta = sharedModule.$(
@@ -438,11 +438,11 @@
           );
           if (meta) {
             const itemCount = visibleItems.filter((item) => item.currency === currency).length;
-            meta.textContent = `${itemCount} 项 · 月均 ${sharedModule.fmtMoney(total[currency])}`;
+            meta.textContent = `Items: ${itemCount} · Monthly average ${sharedModule.fmtMoney(total[currency])}`;
           }
         }
         const monthLabel = sharedModule.$('#subscriptions-month-label');
-        if (monthLabel) monthLabel.textContent = `${state.year}年${state.month}月`;
+        if (monthLabel) monthLabel.textContent = `${state.year}-${sharedModule.pad2(state.month)}`;
       }
 
       function render() {
@@ -457,11 +457,11 @@
             ));
             const rows = items.length
               ? items.map(service.itemHtml).join('')
-              : `<div class="subscription-currency-empty">暂无 ${currency} 订阅</div>`;
+              : `<div class="subscription-currency-empty">No ${currency} subscriptions</div>`;
             return `<section class="subscription-currency-card" data-subscription-currency="${currency}">
               <header>
-                <div class="subscription-currency-title"><strong>${currency} 订阅项目</strong><span>${items.length} 项 · 月均 ${sharedModule.fmtMoney(total[currency])}</span></div>
-                <button type="button" class="text-btn subscription-add-button" data-action="add-subscription" data-currency="${currency}" aria-label="新增 ${currency} 本月订阅">＋ 新增</button>
+                <div class="subscription-currency-title"><strong>${currency} Subscriptions</strong><span>Items: ${items.length} · Monthly average ${sharedModule.fmtMoney(total[currency])}</span></div>
+                <button type="button" class="text-btn subscription-add-button" data-action="add-subscription" data-currency="${currency}" aria-label="Add ${currency} subscription">＋ Add</button>
               </header>
               <div class="subscription-currency-list">${rows}</div>
             </section>`;
@@ -484,7 +484,7 @@
         const snapshot = service.editableSnapshot();
         const item = {
           id: service.createId(),
-          name: '新订阅',
+          name: 'New subscription',
           currency,
           cycle: 'monthly',
           amount: 0,
@@ -505,9 +505,9 @@
         const snapshot = service.editableSnapshot();
         const index = snapshot.items.findIndex((item) => item.id === id);
         if (index < 0) return false;
-        if (!window.confirm(`只删除 ${service.monthKey()} 的订阅项目“${snapshot.items[index].name}”？`)) return false;
+        if (!window.confirm(`Delete the ${service.monthKey()} subscription “${snapshot.items[index].name}”?`)) return false;
         snapshot.items.splice(index, 1);
-        service.commit('已删除本月订阅项目；其它月份未改变');
+        service.commit('Deleted the subscription for this month only.');
         return true;
       }
 
@@ -524,7 +524,7 @@
         } else if (field === 'includeByDefault') {
           const enabled = !!element.checked;
           if (!enabled && item.includeByDefault && !window.confirm(
-            `永久取消订阅“${item.name}”？本月与更早月份会保留，${service.monthKey()} 之后已有和新建的月份都会移除该项目。`,
+            `Stop including “${item.name}” by default? It will stay in ${service.monthKey()} and earlier months and be removed from all later months.`,
           )) {
             element.checked = true;
             return false;
@@ -532,8 +532,8 @@
           item.includeByDefault = enabled;
           service.updateFutureLifecycle(item.id, service.monthKey(), enabled ? item : null);
           message = enabled
-            ? '已恢复为默认订阅，并同步到后续已有月份'
-            : '已永久取消默认订阅；本月与更早月份保持不变';
+            ? 'Restored the default subscription and updated later saved months.'
+            : 'Removed the default subscription from later months. This month and earlier months keep their records.';
         } else if (field === 'appliesTo') {
           if (!service.updateApplicability(item, element.dataset.region, element.checked, element)) return false;
         } else if (field === 'amount') {

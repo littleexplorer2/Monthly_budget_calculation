@@ -1,7 +1,7 @@
 from application.contracts import service as contracts_service
 from application.lifecycle import service as lifecycle_service
 # -*- coding: utf-8 -*-
-"""浏览器关闭信号丢失时的标签页租约回归测试。"""
+"""Verify browser tab leases when a close notification is lost."""
 import unittest
 from unittest import mock
 
@@ -119,7 +119,7 @@ class TabLeaseTests(unittest.TestCase):
             mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as arm_shutdown,
             mock.patch.object(lifecycle_service, "_schedule_final_state_retry_locked") as schedule_retry,
         ):
-            with self.assertRaisesRegex(contracts_service.StateSaveError, "服务将保持运行"):
+            with self.assertRaisesRegex(contracts_service.StateSaveError, "The server will remain running"):
                 lifecycle_service.api_tabs_unregister(body)
         self.assertEqual(tabs, {})
         arm_shutdown.assert_not_called()
@@ -141,7 +141,7 @@ class TabLeaseTests(unittest.TestCase):
                 return_value={"saved": [], "conflicts": ["2026-09"]},
             ),
         ):
-            with self.assertRaisesRegex(contracts_service.StateSaveError, "服务将保持运行"):
+            with self.assertRaisesRegex(contracts_service.StateSaveError, "The server will remain running"):
                 lifecycle_service.api_tabs_unregister(body)
         self.assertEqual(tabs, {})
         arm_shutdown.assert_not_called()

@@ -1,5 +1,5 @@
-/* 界面组装、事件绑定及初始化流程。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* UI event bindings and initialization.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -9,7 +9,7 @@
       const { state } = stateModule;
 
       /* --------------------------------------------------------------------------
-       * 页签与月份切换
+       * Tab and month navigation
        * ------------------------------------------------------------------------ */
       function switchTab(name) {
         return navigationModule.switchTab(name);
@@ -20,7 +20,7 @@
       }
 
       /* --------------------------------------------------------------------------
-       * 事件绑定
+       * Event bindings
        * ------------------------------------------------------------------------ */
       function bindEvents() {
         sharedModule.$$('.primary-nav-item').forEach((button) => {
@@ -33,28 +33,28 @@
           button.addEventListener('click', () => navigationModule.openDashboardTab(button.dataset.dashboardTab));
         });
 
-        // 月份导航
+        // Month navigation
         sharedModule.$('#btn-prev-month').addEventListener('click', () => monthlyModule.changeMonth(-1));
         sharedModule.$('#btn-next-month').addEventListener('click', () => monthlyModule.changeMonth(1));
         sharedModule.$('#btn-this-month').addEventListener('click', monthlyModule.goThisMonth);
 
-        // 区域选择同时决定当前可见订阅及该区域的固定预算汇总。
+        // Region selection controls visible subscriptions and their fixed budget totals.
         sharedModule.$('#region-seg').addEventListener('click', (ev) => {
           const btn = ev.target.closest('.seg-btn[data-region]');
           if (!btn || btn.dataset.region === state.region) return;
           state.region = btn.dataset.region;
           persistenceModule.saveState(['options'], true);
-          // 分段高亮即时更新
+          // Update the selected region's highlight.
           sharedModule.$$('#region-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.region === state.region));
           subscriptionsModule.render();
           standardsViewModule.renderStandards();
         });
 
-        // 计算
+        // Calculation
         sharedModule.$('#btn-calculate').addEventListener('click', monthlyModule.calculate);
         sharedModule.$('#btn-recalc').addEventListener('click', monthlyModule.calculate);
 
-        // 当月预算标准输入（默认配置弹窗已移为独立顶层区域）。
+        // Inputs for this month's budget standards. Default settings use a separate dialog.
         sharedModule.$('#tab-standards').addEventListener('input', (ev) => {
           const el = ev.target;
           if (!el.matches('input[data-cat]')) return;
@@ -66,10 +66,10 @@
           }
           el.classList.remove('invalid');
           standardsEditorModule.applyMonthInput(cat, loc, curr, field, v);
-          standardsEditorModule.refreshRowChip(cat, loc, curr, field, el); // 「与默认值不同」标记即时出现/消失
+          standardsEditorModule.refreshRowChip(cat, loc, curr, field, el); // Show or hide the default-value marker.
         });
 
-        // 新建 / 删除自定义标准；差异标记上的「存入默认 / 还原」；默认标准区的「＋ 新建」
+        // Create, delete, save as default, or restore custom standards.
         sharedModule.$('#tab-standards').addEventListener('click', (ev) => {
           const addBtn = ev.target.closest('[data-action="add-std"]');
           if (addBtn) { standardsEditorModule.openAddStandard(addBtn.dataset.cat, addBtn.dataset.region); return; }
@@ -86,7 +86,7 @@
           if (btn && btn.dataset.loc) standardsEditorModule.deleteCustomStandard(btn.dataset.loc);
         });
 
-        // 订阅项目：每月独立快照，勾选项目的月均币种合计直接驱动固定预算。
+        // Subscriptions use monthly snapshots. Included monthly equivalents drive the fixed budget by currency.
         sharedModule.$('#subscription-list').addEventListener('input', (ev) => {
           const field = ev.target.closest('input[data-subscription-field="name"], input[data-subscription-field="amount"]');
           if (field) subscriptionsModule.updateField(field, { renderList: false });
@@ -108,7 +108,7 @@
           if (row) subscriptionsModule.deleteItem(row.dataset.subscriptionId);
         });
 
-        // 默认配置弹窗：预算金额与订阅默认值共用一份草稿，统一显式保存。
+        // Budget and subscription defaults share one draft and an explicit Save action.
         sharedModule.$('#btn-defaults-modal').addEventListener('click', standardsEditorModule.openDefaultsModal);
         sharedModule.$('#btn-defaults-close').addEventListener('click', standardsEditorModule.requestCloseDefaultsModal);
         const defaultsModal = sharedModule.$('#defaults-modal');
@@ -165,20 +165,20 @@
           if (deleteStandard && deleteStandard.dataset.loc) standardsEditorModule.deleteCustomStandard(deleteStandard.dataset.loc);
         });
         sharedModule.$('#btn-save-defaults').addEventListener('click', standardsEditorModule.saveDefaultStandardsToServer);
-        // 默认标准弹窗的显示范围开关：纯界面过滤，只重绘弹窗，绝不触发持久化
+        // The default settings filter only redraws the dialog.
         sharedModule.$('#chk-defaults-show-all').addEventListener('change', (ev) => {
           state.defaultsShowAll = !!ev.target.checked;
           standardsViewModule.renderDefaultsPanel();
           standardsViewModule.updateDefaultsScopeHint();
         });
         sharedModule.$('#btn-discard-defaults').addEventListener('click', () => {
-          if (!standardsEditorModule.defaultsDraftDirty()) { feedbackModule.toast('默认标准没有未保存的改动', 'info'); return; }
-          if (!confirm('放弃对默认标准的未保存修改，恢复为服务器上已保存的默认值？')) return;
+          if (!standardsEditorModule.defaultsDraftDirty()) { feedbackModule.toast('Default settings have no unsaved changes.', 'info'); return; }
+          if (!confirm('Discard your unsaved edits and reload the saved default settings?')) return;
           standardsEditorModule.reconstructDefaultsDraft();
           standardsViewModule.renderStandards();
           calendarModule.renderLocChips();
           travelModule.renderTravelPicker();
-          feedbackModule.toast('已放弃未保存的默认标准修改', 'info');
+          feedbackModule.toast('Unsaved changes to default settings discarded.', 'info');
         });
         sharedModule.$('#btn-add-ok').addEventListener('click', standardsEditorModule.confirmAddStandard);
         sharedModule.$('#btn-add-cancel').addEventListener('click', standardsEditorModule.closeAddStandard);
@@ -190,11 +190,11 @@
           if (ev.key === 'Enter') standardsEditorModule.confirmAddStandard();
         });
 
-        // 「恢复默认」只作用于本月；「恢复出厂默认」只改服务器默认标准
+        // Resetting this month and restoring factory defaults update separate records.
         sharedModule.$('#btn-reset-standards').addEventListener('click', standardsEditorModule.resetMonthToDefaults);
         sharedModule.$('#btn-reset-factory').addEventListener('click', standardsEditorModule.restoreFactoryDefaults);
 
-        // 旅居开关与选择
+        // Travel toggle and location selection
         sharedModule.$('#chk-include-travel').addEventListener('change', (ev) => {
           state.includeTravel = !!ev.target.checked;
           persistenceModule.saveState(['options'], true);
@@ -218,17 +218,17 @@
           if (picker && !picker.contains(ev.target)) travelModule.toggleTravelPicker(false);
         });
 
-        // 地点 chips（事件委托）
+        // Location chips (delegated events)
         sharedModule.$('#tab-itinerary').addEventListener('click', (ev) => {
           const chip = ev.target.closest('.chip');
           if (chip) calendarModule.selectLocation(chip.dataset.location);
         });
 
-        // 日历选段
+        // Calendar date range selection
         sharedModule.$('#cal-grid').addEventListener('click', (ev) => {
           const cell = ev.target.closest('.cal-cell:not(.empty)');
           if (!cell) return;
-          if (!state.activeLocation) { feedbackModule.toast('请先选择地点', 'warn'); return; }
+          if (!state.activeLocation) { feedbackModule.toast('Select a location first.', 'warn'); return; }
           const ds = cell.dataset.date;
           if (!state.calSel.start) {
             state.calSel = { start: ds, end: null };
@@ -242,7 +242,7 @@
           calendarModule.renderCalendar();
         });
 
-        // 日历悬停预览（选中开始日期后预览区间）
+        // Preview the range on hover after choosing a start date.
         sharedModule.$('#cal-grid').addEventListener('mouseover', (ev) => {
           const cell = ev.target.closest('.cal-cell:not(.empty)');
           if (!cell || !state.calSel.start || state.calSel.end) return;
@@ -259,21 +259,21 @@
           sharedModule.$$('#cal-grid .cal-cell.preview').forEach((c) => c.classList.remove('preview'));
         });
 
-        // 手动输入时间段
+        // Manual date range entry
         sharedModule.$('#btn-add-range').addEventListener('click', () => {
-          if (!state.activeLocation) { feedbackModule.toast('请先选择地点', 'warn'); return; }
+          if (!state.activeLocation) { feedbackModule.toast('Select a location first.', 'warn'); return; }
           const s = sharedModule.$('#cal-manual-start').value;
           const e = sharedModule.$('#cal-manual-end').value;
-          if (!s || !e) { feedbackModule.toast('请填写开始与结束日期', 'warn'); return; }
-          if (s > e) { feedbackModule.toast('开始日期不能晚于结束日期', 'warn'); return; }
+          if (!s || !e) { feedbackModule.toast('Enter a start and end date.', 'warn'); return; }
+          if (s > e) { feedbackModule.toast('The start date must be on or before the end date.', 'warn'); return; }
           if (!s.startsWith(monthlyModule.monthKey()) || !e.startsWith(monthlyModule.monthKey())) {
-            feedbackModule.toast(`日期必须属于当前计算月份（${state.year}年${state.month}月）`, 'warn');
+            feedbackModule.toast(`Dates must fall within ${state.year}-${sharedModule.pad2(state.month)}.`, 'warn');
             return;
           }
           itineraryModule.addRange(state.activeLocation, s, e);
         });
 
-        // 行程清单操作（删除区间 / 清空地点）
+        // Delete date ranges or clear a location's itinerary.
         sharedModule.$('#itinerary-list').addEventListener('click', (ev) => {
           const btn = ev.target.closest('button[data-action]');
           if (!btn) return;
@@ -282,28 +282,28 @@
           if (action === 'del-range') {
             itin[loc].splice(Number(idx), 1);
             if (!itin[loc].length) delete itin[loc];
-            feedbackModule.toast('已删除时间段', 'info');
+            feedbackModule.toast('Date range deleted.', 'info');
           } else if (action === 'clear-loc') {
             delete itin[loc];
-            feedbackModule.toast(`已清空 ${locationsModule.locName(loc)} 的行程`, 'info');
+            feedbackModule.toast(`Itinerary cleared for ${locationsModule.displayLocationName(loc)}.`, 'info');
           }
           persistenceModule.saveState(['itinerary']);
           calendarModule.renderCalendar();
           itineraryModule.renderItinerary();
         });
 
-        // 清空本月全部行程
+        // Clear this month's itinerary.
         sharedModule.$('#btn-clear-all').addEventListener('click', () => {
           const itin = itineraryModule.currentItinerary();
           const count = Object.values(itin).reduce((a, r) => a + r.length, 0);
-          if (!count) { feedbackModule.toast('本月暂无行程', 'warn'); return; }
-          if (!window.confirm(`确定清空 ${state.year}年${state.month}月 的全部 ${count} 条时间段吗？`)) return;
+          if (!count) { feedbackModule.toast('This month has no itinerary.', 'warn'); return; }
+          if (!window.confirm(`Clear all ${count} date ${count === 1 ? 'range' : 'ranges'} for ${state.year}-${sharedModule.pad2(state.month)}?`)) return;
           const entity = persistenceModule.ensureLocalMonthDraft(monthlyModule.monthKey());
           entity.itinerary = {};
           persistenceModule.saveState(['itinerary']);
           calendarModule.renderCalendar();
           itineraryModule.renderItinerary();
-          feedbackModule.toast('已清空本月行程', 'success');
+          feedbackModule.toast('This month’s itinerary was cleared.', 'success');
         });
 
         window.addEventListener('resize', () => {
@@ -311,7 +311,7 @@
         });
         sharedModule.$('#btn-network-retry').addEventListener('click', () => networkModule.runNetworkCheck(true));
 
-        // 全年预算：年份/行情与月度页独立，金额仍走唯一状态持久化管线。
+        // Annual budgets have their own year and rates. Amounts use the shared write queue.
         sharedModule.$('#annual-year').addEventListener('change', async (ev) => {
           state.annualYear = Number(ev.target.value);
           state.annualRatesData = null;
@@ -357,7 +357,7 @@
           });
         }
 
-        // 资产管理：计算基数和资产条目进入统一状态管线；最近一年汇率只读获取。
+        // Asset baselines and entries use the shared write queue. Trailing one-year rates are read-only.
         const assetsPanel = sharedModule.$('#tab-assets');
         if (assetsPanel) {
           assetsPanel.addEventListener('click', (ev) => {
@@ -377,12 +377,12 @@
           });
         }
 
-        // 数据管理弹窗
+        // Data Management dialog
         sharedModule.$('#btn-data-manager').addEventListener('click', dataModule.openDataManager);
         sharedModule.$('#btn-data-close').addEventListener('click', dataModule.closeDataManager);
         sharedModule.$('#btn-data-close2').addEventListener('click', dataModule.closeDataManager);
         sharedModule.$('#data-modal').addEventListener('click', (ev) => {
-          if (ev.target === ev.currentTarget) dataModule.closeDataManager(); // 点击遮罩关闭
+          if (ev.target === ev.currentTarget) dataModule.closeDataManager(); // Close on backdrop click
         });
         sharedModule.$('#data-modal-list').addEventListener('click', (ev) => {
           const btn = ev.target.closest('button[data-action="del-month"]');
@@ -398,7 +398,7 @@
       }
 
       /* --------------------------------------------------------------------------
-       * 初始化
+       * Startup
        * ------------------------------------------------------------------------ */
       async function init(options = {}) {
         feedbackModule.setLoading(false);
@@ -406,13 +406,13 @@
         feedbackModule.setElVisible(sharedModule.$('#add-std-modal'), false);
         feedbackModule.setElVisible(sharedModule.$('#defaults-modal'), false);
         service.bindEvents();
-        // 打开网页时自动检测 Yahoo Finance 连通性（不阻塞页面初始化，并行执行）
+        // Check the Yahoo Finance connection without blocking startup.
         networkModule.runNetworkCheck();
         try {
           state.meta = await apiModule.api('/api/meta', { timeout: 30000 });
         } catch (err) {
-          feedbackModule.toast(`无法连接后端服务：${err.message}`, 'error');
-          sharedModule.$('#month-label').textContent = '连接失败';
+          feedbackModule.toast(`Could not connect to the server. ${err.message}`, 'error');
+          sharedModule.$('#month-label').textContent = 'Connection failed';
           return;
         }
 
@@ -435,8 +435,8 @@
           ]);
         } catch (err) {
           persistenceModule.runtime.serverStateReady = false;
-          console.warn('读取服务器 v2 实体失败，回退到本机缓存', err);
-          feedbackModule.toast(`读取项目状态失败：${err.message}。已回退到浏览器缓存；服务器恢复前无法安全保存。`, 'error');
+          console.warn('Could not read v2 records. Falling back to the browser cache.', err);
+          feedbackModule.toast(`Could not load saved data. The browser copy is open. Saving will resume when the server is available. ${err.message}`, 'error');
         }
         let selectedMonth = null;
         if (monthBundle && globalDocument) {
@@ -444,15 +444,15 @@
           const damagedMonths = Object.entries(monthBundle.errors || {});
           if (damagedMonths.length) {
             feedbackModule.toast(
-              `${damagedMonths.length} 个月份文件损坏，已从页面隔离；请在 backups/ 中核对可恢复快照。`,
+              `Damaged month files were skipped (${damagedMonths.length}). Check backups/ for a restorable snapshot.`,
               'error',
             );
           }
           for (const draft of await persistenceModule.recoveryDrafts()) {
             const scope = persistenceModule.recoveryDescription(draft.bundle);
-            const time = draft.bundle.updatedAt ? new Date(draft.bundle.updatedAt).toLocaleString() : '';
-            if (!window.confirm('检测到尚未同步的草稿 ' + time + '\n' + scope
-                + '\n是否将这些修改恢复到服务器？取消会保留草稿并使用服务器版本。')) continue;
+            const time = draft.bundle.updatedAt ? new Date(draft.bundle.updatedAt).toLocaleString('en-US') : '';
+            if (!window.confirm(`Found an unsynced draft${time ? ' from ' + time : ''}` + '\n' + scope
+                + '\nRestore these edits to the server? Cancel keeps the draft and opens the server version.')) continue;
             if (persistenceModule.applyLocalRecovery(draft.bundle)
                 && !(await persistenceModule.persist('now'))) break;
             await persistenceModule.retireRecoveryDraft(draft);
@@ -486,16 +486,16 @@
         service.renderAll();
         if (state.calcResult) resultsModule.renderResult();
         else resultsModule.clearResult();
-        // 默认选中第一个地点，方便直接开始添加行程
+        // Select the first location so itinerary entry can begin immediately.
         const firstLocation = locationsModule.allLocations()[0];
         if (firstLocation) calendarModule.selectLocation(firstLocation.key);
 
-        // 提示：恢复本地保存的行程 / 标准修改 / 结果，方便快速回到这个月的数据
+        // Show a message when the selected month has saved data.
         const itin = itineraryModule.currentItinerary();
         const hasItinerary = Object.values(itin).some((ranges) => ranges.length > 0);
         if (restoredOverrides || hasItinerary || state.calcResult) {
           feedbackModule.toast(
-            `已恢复${state.year}年${state.month}月数据（行程/标准修改/计算选项/结果）`,
+            `Loaded saved data for ${state.year}-${sharedModule.pad2(state.month)}.`,
             'info'
           );
         }
@@ -504,8 +504,8 @@
         }
 
         if (!options.skipAutomaticUpdates) {
-          // 启动后以真实行情自动更新两类预算；没有行程的月份会安静跳过月度计算。
-          // 自动流程不会切换当前页签，手动「更新」按钮仍保留。
+          // Refresh both budgets at startup. Skip the monthly calculation when there is no itinerary.
+          // Automatic updates leave the active tab in place. Manual updates remain available.
           annualModule.renderAnnualBudget();
           await annualModule.loadAnnualRates();
           await annualModule.calculateAnnualBudget({ automatic: true });

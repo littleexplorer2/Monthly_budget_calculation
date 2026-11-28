@@ -1,5 +1,5 @@
-/* 通知及加载状态展示。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Notifications and loading states.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -29,7 +29,7 @@
         service.setElVisible(sharedModule.$('#loading-overlay'), !!on);
         const label = sharedModule.$('#loading-text');
         if (text && label) label.textContent = text;
-        if (!on && label) label.textContent = '加载中…';
+        if (!on && label) label.textContent = 'Loading…';
       }
 
       Object.assign(service, {

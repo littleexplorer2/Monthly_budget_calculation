@@ -1,4 +1,4 @@
-"""state 模块公开入口：v2 月份实体与全局实体。"""
+"""Public interface for application state."""
 
 from .service import (
     _state_disk_lock as state_disk_lock,

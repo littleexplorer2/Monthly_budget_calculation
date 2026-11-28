@@ -1,5 +1,5 @@
-/* v2 月份实体、全局实体的唯一写队列与本地未同步镜像。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Shared write queue and browser drafts for v2 monthly and global records.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -112,7 +112,7 @@
       }
 
       function markMonthDirty(field, key = monthlyModule.monthKey()) {
-        if (!MONTH_FIELDS.includes(field)) throw new Error(`未知月份字段：${field}`);
+        if (!MONTH_FIELDS.includes(field)) throw new Error(`Unknown month field ${field}`);
         const current = service.ensureLocalMonthDraft(key);
         const blocked = runtime.monthConflicts[key];
         if (blocked && blocked.has(field) && !sameValue(current[field], blocked.get(field))) blocked.delete(field);
@@ -122,7 +122,7 @@
       }
 
       function markGlobalDirty(field) {
-        if (!GLOBAL_FIELDS.includes(field)) throw new Error(`未知全局字段：${field}`);
+        if (!GLOBAL_FIELDS.includes(field)) throw new Error(`Unknown global field ${field}`);
         for (const [key, conflict] of runtime.globalConflicts) {
           if (conflict.field === field && !sameValue((state[field] || {})[conflict.id], conflict.value)) {
             runtime.globalConflicts.delete(key);
@@ -196,10 +196,10 @@
             }
             localStorage.setItem(journalKey, JSON.stringify(journal));
           } else localStorage.removeItem(journalKey);
-          // 旧版未同步镜像由启动恢复流程接管；其它标签页只能清理自己的草稿。
+          // Startup recovers old unsynced browser copies. Other tabs can clear only their own drafts.
           if (localStorage.getItem(UNSYNCED_KEY) !== '1') localStorage.setItem(STORE_KEY, serialized);
         } catch (err) {
-          console.warn('本机 v2 状态镜像写入失败', err);
+          console.warn('Could not write the local v2 copy', err);
         }
       }
 
@@ -210,7 +210,7 @@
           const parsed = JSON.parse(raw);
           return parsed && parsed.schemaVersion === 2 ? parsed : null;
         } catch (err) {
-          console.warn('本机 v2 状态镜像读取失败', err);
+          console.warn('Could not read the local v2 copy', err);
           return null;
         }
       }
@@ -242,7 +242,7 @@
             || !fields.every((field) => document[field] && typeof document[field] === 'object'
               && !Array.isArray(document[field]))
             || (month && (document.month !== month || !Object.hasOwn(document, 'result')))) {
-          throw new Error('服务器未返回完整有效的保存版本，请刷新后重试');
+          throw new Error('The server returned an incomplete or invalid saved version. Refresh and try again.');
         }
         return document;
       }
@@ -267,7 +267,7 @@
         if (dirty && !dirty.size) delete runtime.dirtyMonthFields[key];
         if (dirty?.size && merged.result) {
           merged.result.stale = true;
-          merged.result.staleReason = '月份输入已更新，请重新计算';
+          merged.result.staleReason = 'Monthly inputs changed. Recalculate to update.';
         }
         state.monthsByKey[key] = merged;
         runtime.serverMonthBaselines[key] = sharedModule.deepClone(document);
@@ -302,7 +302,7 @@
               else delete state[field][id];
             }
           } else {
-            // 旧草稿只记录整组数据；恢复提示会列出这一覆盖范围。
+            // Legacy drafts store whole sections. The recovery prompt lists what they will replace.
             state[field] = sharedModule.deepClone(map);
           }
           runtime.dirtyGlobalFields.add(field);
@@ -364,7 +364,7 @@
         }
         if (dirty.size && merged.result) {
           merged.result.stale = true;
-          merged.result.staleReason = '月份输入已更新，请重新计算';
+          merged.result.staleReason = 'Monthly inputs changed. Recalculate to update.';
         }
         for (const field of conflicts) blocked.set(field, sharedModule.deepClone(merged[field]));
         runtime.monthConflicts[key] = blocked;
@@ -392,8 +392,8 @@
             if (!baseline && entity.revision === 0) {
               const [year, month] = key.split('-').map(Number);
               if (!monthlyModule.confirmMonthCreation(year, month)) {
-                // 当前空白月上的第一次编辑也不能绕过新增确认。取消时丢弃
-                // 尚未落盘的 revision=0 草稿，并恢复纯只读默认视图。
+                // Confirm before saving the first edit in a new month. Cancel discards
+                // the unsaved revision 0 draft and restores the read-only defaults.
                 delete state.monthsByKey[key];
                 delete runtime.dirtyMonthFields[key];
                 if (monthlyModule.monthKey() === key) monthlyModule.switchMonthData();
@@ -424,7 +424,7 @@
                 body: { base_revision: baseline.revision, data: sent },
                 timeout: 20000,
               });
-              if (!saved || !Number.isSafeInteger(saved.revision) || saved.revision < baseline.revision) throw new Error('服务器返回了早于本次保存的版本');
+              if (!saved || !Number.isSafeInteger(saved.revision) || saved.revision < baseline.revision) throw new Error('The server returned a version older than the one being saved.');
               if (state.monthsByKey[key]) service.acceptSavedMonth(saved, sent, key);
               return true;
             } catch (err) {
@@ -436,7 +436,7 @@
               entity = state.monthsByKey[key];
               if (conflicts.length) {
                 if (notifyFailure) feedbackModule.toast(
-                  `${key} 的 ${conflicts.join('、')} 已在另一标签页修改；本机内容仍保留，请核对后再次保存。`,
+                  `Another tab changed ${conflicts.join(', ')} for ${key}. Your draft is still here. Review it and save again.`,
                   'warn',
                 );
                 return false;
@@ -445,10 +445,10 @@
           }
           return false;
         } catch (err) {
-          console.warn(`同步月份实体 ${key} 失败`, err);
+          console.warn(`Could not sync the record for ${key}`, err);
           if (notifyFailure && !state.persistFailureNotified) {
             state.persistFailureNotified = true;
-            feedbackModule.toast('月份数据暂时无法写入服务器；本次修改仍保存在浏览器镜像中。', 'warn');
+            feedbackModule.toast('The server could not save this month. Your edits are still in the browser draft.', 'warn');
           }
           return false;
         }
@@ -499,7 +499,7 @@
                 timeout: 20000,
               });
               validateDocument(saved);
-              if (saved.revision < baseline.revision) throw new Error('服务器返回了早于本次保存的版本');
+              if (saved.revision < baseline.revision) throw new Error('The server returned a version older than the one being saved.');
               state.globalRevision = saved.revision;
               const current = service.globalData();
               for (const field of GLOBAL_FIELDS) {
@@ -517,17 +517,17 @@
               const conflicts = service.mergeGlobalAfterConflict(latest);
               baseline = latest;
               if (conflicts.length) {
-                if (notifyFailure) feedbackModule.toast('年度或资产数据已在另一标签页修改；本机内容仍保留，请核对后再次保存。', 'warn');
+                if (notifyFailure) feedbackModule.toast('Another tab changed annual budget or asset data. Your draft is still here. Review it and save again.', 'warn');
                 return false;
               }
             }
           }
           return false;
         } catch (err) {
-          console.warn('同步 global.json 失败', err);
+          console.warn('Could not sync global.json', err);
           if (notifyFailure && !state.persistFailureNotified) {
             state.persistFailureNotified = true;
-            feedbackModule.toast('年度或资产数据暂时无法写入服务器；本次修改仍保存在浏览器镜像中。', 'warn');
+            feedbackModule.toast('The server could not save annual budget or asset data. Your edits are still in the browser draft.', 'warn');
           }
           return false;
         }
@@ -594,7 +594,7 @@
           if (runtime.globalBaseline) runtime.globalBaseline.selectedMonth = saved.selectedMonth;
           return true;
         } catch (err) {
-          console.warn('保存当前月份选择失败', err);
+          console.warn('Could not save the selected month', err);
           return false;
         }
       }
@@ -649,7 +649,7 @@
           if (!fields.size || runtime.monthConflicts[key]?.size) continue;
           const baseline = runtime.serverMonthBaselines[key];
           const entity = state.monthsByKey[key];
-          // 未完成 ensure 的 revision=0 草稿不能在 unload 时绕过“显式建立月份”。
+          // Unloading cannot save a revision 0 draft before the month has been explicitly created.
           if (!baseline || !entity || entity.revision < 1) continue;
           months.push({ month: key, base_revision: baseline.revision, data: service.monthData(entity) });
         }
@@ -669,7 +669,7 @@
         let live = new Set();
         if (locks?.query) {
           try { live = new Set((await locks.query()).held.map((lock) => lock.name)); }
-          catch (err) { console.warn('无法读取活动标签页', err); }
+          catch (err) { console.warn('Could not read active tabs', err); }
         }
         try {
           const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
@@ -681,24 +681,24 @@
             const bundle = service.readLocalBundle(key);
             if (bundle) drafts.push({ key, bundle });
           }
-        } catch (err) { console.warn('无法读取待恢复草稿', err); }
+        } catch (err) { console.warn('Could not read drafts available for recovery', err); }
         return drafts.sort((a, b) => String(a.bundle.updatedAt).localeCompare(String(b.bundle.updatedAt)));
       }
 
       function recoveryDescription(bundle) {
         const sections = Object.keys(bundle.dirty?.months || {});
-        const labels = { annualBudgetsByYear: '年度金额', annualResultsByYear: '年度结果', assetPortfoliosById: '资产组合' };
+        const labels = { annualBudgetsByYear: 'Annual amounts', annualResultsByYear: 'Annual results', assetPortfoliosById: 'Asset portfolios' };
         for (const field of bundle.dirty?.global || []) {
           if (!GLOBAL_FIELDS.includes(field)) continue;
           const base = bundle.dirty.globalBase?.[field];
-          if (!base) { sections.push(labels[field] + '（旧草稿，将覆盖整组）'); continue; }
+          if (!base) { sections.push(labels[field] + ' (legacy draft replaces the entire section)'); continue; }
           for (const [id, original] of Object.entries(base)) {
             const current = state[field]?.[id] ?? null;
             const diverged = !sameValue(current, original) && !sameValue(current, bundle.global[field]?.[id] ?? null);
-            sections.push(labels[field] + ' ' + id + (diverged ? '（服务器也已修改）' : ''));
+            sections.push(labels[field] + ' ' + id + (diverged ? ' (server changes also exist)' : ''));
           }
         }
-        return sections.join('、');
+        return sections.join(', ');
       }
 
       async function retireRecoveryDraft(draft) {
@@ -713,7 +713,7 @@
             }
           }
           runtime.pendingRetirements.delete(key);
-        } catch (err) { console.warn('本机草稿清理将在下次心跳重试', err); }
+        } catch (err) { console.warn('Local draft cleanup will retry on the next heartbeat', err); }
       }
 
       async function retryRecoveredDrafts() {

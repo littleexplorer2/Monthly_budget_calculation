@@ -1,4 +1,4 @@
-"""Yahoo Finance 适配器的超时与错误保真回归测试；不访问外网。"""
+"""Test Yahoo Finance timeouts and error propagation without external network calls."""
 
 import datetime as dt
 import os
@@ -14,7 +14,7 @@ class RateProviderTests(unittest.TestCase):
     def _ascii_temp_parent(self) -> Path:
         roots = provider._ascii_temp_roots()
         if not roots:
-            self.skipTest("当前环境没有可写的 ASCII 临时目录")
+            self.skipTest("No writable ASCII temporary directory is available")
         return roots[0]
 
     def test_unicode_ca_bundle_is_copied_without_disabling_tls(self):

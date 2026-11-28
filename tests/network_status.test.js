@@ -4,12 +4,12 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createApp } = require('./helpers/dom-stub.js');
 
-test('Yahoo 探测超时只报告数据源响应慢，不误判为网络或 VPN 故障', async () => {
+test('A Yahoo Finance timeout identifies the slow provider without blaming the network or VPN', async () => {
   const { doc, app } = createApp({
     networkCheck: {
       ok: false,
       reason: 'timeout',
-      hint: 'Yahoo Finance 响应超时，本次连通性检测未完成；实际汇率请求仍会按正常流程重试。',
+      hint: 'Yahoo Finance timed out during the connection check. Exchange rate requests will still retry as usual.',
     },
   });
   await app.init();
@@ -18,6 +18,17 @@ test('Yahoo 探测超时只报告数据源响应慢，不误判为网络或 VPN 
   const banner = doc.querySelector('#network-banner');
   const message = doc.querySelector('#network-banner-text').textContent;
   assert.equal(banner.hidden, false);
-  assert.match(message, /Yahoo Finance.*响应超时/);
-  assert.doesNotMatch(message, /网络异常|VPN/);
+  assert.match(message, /Yahoo Finance.*timed out/);
+  assert.doesNotMatch(message, /network error|VPN/i);
+});
+
+test('An English exchange rate failure displays the Yahoo Finance banner', async () => {
+  const { app, doc } = createApp({
+    annualRates: () => { throw new Error('Exchange rate data unavailable'); },
+  });
+  await app.init();
+  await app.loadAnnualRates(true);
+
+  assert.equal(doc.querySelector('#network-banner').hidden, false);
+  assert.match(doc.querySelector('#network-banner-text').textContent, /Yahoo Finance exchange rate request failed/);
 });

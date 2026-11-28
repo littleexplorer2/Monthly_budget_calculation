@@ -1,5 +1,5 @@
-/* DOM、字符串、日期与展示常量。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* DOM utilities, string and date helpers, and display constants.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -7,20 +7,20 @@
     dependencies: Object.freeze([]),
     create({  }, service = {}) {
 
-      // 地点差异化配色（定居/旅居各地点颜色差别大，便于日历/列表/芯片区分）
-      // 已选芯片和日历格会用这些颜色承载白字，因此使用满足对比度的深色。
+      // Distinct colors identify residence and travel locations across calendars, lists, and chips.
+      // Dark backgrounds keep white text legible on selected chips and calendar cells.
       const LOC_COLORS = ['#2563eb', '#047857', '#b45309', '#7e22ce', '#0e7490', '#b91c1c'];
 
       const EXTRA_CURRENCIES = ['CNY', 'HKD', 'USD'];
 
-      // 额外预算固定币种，默认金额均为 0
+      // Supported currencies for extra expenses. Each defaults to zero.
 
       const $ = (sel, root = document) => root.querySelector(sel);
 
       const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
       /* --------------------------------------------------------------------------
-       * 工具函数
+       * Utilities
        * ------------------------------------------------------------------------ */
       function esc(s) {
         return String(s).replace(/[&<>"']/g, (c) => (
@@ -31,7 +31,7 @@
       function fmtMoney(n) {
         const v = Number(n);
         return Number.isFinite(v)
-          ? v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+          ? v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
           : '-';
       }
 
@@ -61,7 +61,7 @@
         return new Date(y, (m || 1) - 1, d || 1);
       }
 
-      /** 按本地日历逐日枚举（含首尾），Windows/macOS 夏令时下也不跳日、不串地点 */
+      /** Enumerate local calendar days, inclusive, across daylight saving time changes. */
       function iterDays(start, end) {
         const days = [];
         if (!start || !end) return days;
@@ -96,7 +96,7 @@
         return ranges;
       }
 
-      /** 两个日期之间的天数（含首尾） */
+      /** Count calendar days between two dates, inclusive. */
       function daysBetween(a, b) {
         return Math.round((service.parseDate(b) - service.parseDate(a)) / 86400000) + 1;
       }

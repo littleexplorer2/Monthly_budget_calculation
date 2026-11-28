@@ -1,4 +1,4 @@
-"""用户默认标准的读取、修订校验、原子保存及运行时快照。"""
+"""Load, validate, and atomically save user defaults and their runtime snapshots."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ _DEFAULTS_LOAD_ERROR: str | None = None
 
 
 class DefaultsRevisionConflict(Exception):
-    """保存默认标准时，调用方读取的版本已被另一标签页更新。"""
+    """Another tab changed the default standards after the caller read them."""
 
 
 def _replace_mapping(target: dict, source: dict) -> None:
@@ -50,7 +50,7 @@ def _refresh_all_budget_locations() -> None:
 
 
 def _reset_runtime_to_builtin() -> None:
-    """只重置进程内默认值；不会删除或改写用户文件。调用方须持有默认值锁。"""
+    """Reset only the in-memory defaults. The caller holds the defaults lock."""
     global _SUBSCRIPTIONS_CONFIGURED
     _replace_mapping(VARIABLE_BUDGET_STANDARDS, _BUILTIN_VARIABLE_BUDGET_STANDARDS)
     _replace_mapping(FIXED_BUDGET_STANDARDS, _BUILTIN_FIXED_BUDGET_STANDARDS)
@@ -74,22 +74,22 @@ def saved_currency_names() -> dict[str, str]:
 
 
 def defaults_are_customized() -> bool:
-    """只有用户默认值文件已成功校验并加载时才返回 True。
+    """Return True when the user defaults file was validated and loaded.
 
-    单纯以文件存在为准会把损坏的 defaults.json 误报为“已自定义”。
+    A corrupt defaults.json is insufficient to indicate custom settings.
     """
     with _DEFAULTS_LOCK:
         return _DEFAULTS_LOADED_FROM_FILE
 
 
 def defaults_load_error() -> str | None:
-    """返回启动时用户默认值文件的校验错误，供 Web 端明确提示。"""
+    """Return the startup validation error for the defaults file for display in the Web app."""
     with _DEFAULTS_LOCK:
         return _DEFAULTS_LOAD_ERROR
 
 
 def default_standards_snapshot() -> dict:
-    """在同一把锁下返回当前默认标准及其元数据的完整快照。"""
+    """Return the active budget standards and metadata from the same locked snapshot."""
     with _DEFAULTS_LOCK:
         snapshot = {
             "variable": copy.deepcopy(VARIABLE_BUDGET_STANDARDS),
@@ -132,39 +132,39 @@ def _write_defaults_file(data: dict) -> None:
 
 
 def _normalize_subscription_defaults(raw) -> list[dict]:
-    """校验默认订阅目录；它属于应用默认配置，不参与底层预算公式。"""
+    """Validate the default subscription catalog, which the application owns."""
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise ValueError("默认订阅项目必须是数组")
+        raise ValueError("Default subscription items must be an array")
     normalized = []
     seen_ids = set()
     for index, item in enumerate(raw):
-        path = f"默认订阅[{index}]"
+        path = f"default subscriptions[{index}]"
         if not isinstance(item, dict):
-            raise ValueError(f"{path} 必须是对象")
+            raise ValueError(f"{path} must be an object")
         item_id = str(item.get("id", "")).strip()
         if not item_id or len(item_id) > 64 or not re.fullmatch(r"[A-Za-z0-9._:-]+", item_id):
-            raise ValueError(f"{path}.id 必须是 1-64 位字母、数字或 ._:-")
+            raise ValueError(f"{path}.id must be 1 to 64 letters, digits, or characters from ._:-")
         if item_id in seen_ids:
-            raise ValueError(f"默认订阅项目 id 重复：{item_id}")
+            raise ValueError(f"Duplicate default subscription ID {item_id}")
         seen_ids.add(item_id)
         name = str(item.get("name", "")).strip()
         if not name or len(name) > 120:
-            raise ValueError(f"{path}.name 必须是 1-120 个字符")
+            raise ValueError(f"{path}.name must have 1 to 120 characters")
         currency = str(item.get("currency", "")).strip().upper()
         if currency not in ("CNY", "HKD", "USD"):
-            raise ValueError(f"{path}.currency 只支持 CNY、HKD、USD")
+            raise ValueError(f"{path}.currency must be CNY, HKD, or USD")
         cycle = str(item.get("cycle", "")).strip().lower()
         if cycle not in ("monthly", "yearly"):
-            raise ValueError(f"{path}.cycle 只支持 monthly 或 yearly")
+            raise ValueError(f"{path}.cycle must be monthly or yearly")
         amount = item.get("amount")
         if isinstance(amount, bool) or not isinstance(amount, (int, float)) \
                 or not (-sys.float_info.max <= amount <= sys.float_info.max) or amount < 0:
-            raise ValueError(f"{path}.amount 必须是非负有限数字")
+            raise ValueError(f"{path}.amount must be a non-negative finite number")
         include_by_default = item.get("includeByDefault", True)
         if not isinstance(include_by_default, bool):
-            raise ValueError(f"{path}.includeByDefault 必须是布尔值")
+            raise ValueError(f"{path}.includeByDefault must be a Boolean")
         applies_to = app_contracts.normalize_subscription_applies_to(
             item, f"{path}.appliesTo",
         )
@@ -191,7 +191,7 @@ def _normalize_complete_defaults_payload(payload: dict) -> dict:
 
 
 def normalize_defaults_document(payload: dict) -> dict:
-    """按出厂缺省值读取旧文档，保留订阅目录尚未配置的语义。"""
+    """Read legacy defaults using built-in values and preserve whether the subscription catalog was configured."""
     normalized = normalize_defaults_payload(payload, default_extra=_BUILTIN_EXTRA_BUDGET_STANDARDS)
     if "subscriptions" in payload:
         normalized["subscriptions"] = _normalize_subscription_defaults(payload["subscriptions"])
@@ -217,18 +217,18 @@ def _apply_defaults_dict(data: dict, *, subscriptions_configured: bool | None = 
 
 
 def save_default_standards(payload: dict, expected_revision: str | None = None) -> dict:
-    """把完整标准快照校验后写入 data/defaults.json，并立即作为模块默认值生效。"""
+    """Validate and save the snapshot to data/defaults.json, then apply it to the running app."""
     global _DEFAULTS_LOADED_FROM_FILE, _DEFAULTS_LOAD_ERROR
     with _DEFAULTS_LOCK:
         if _DEFAULTS_LOAD_ERROR and _DEFAULTS_FILE.exists():
             raise ValueError(
-                "data/defaults.json 已损坏；为避免覆盖原始证据，保存已拒绝。"
-                "请先复制该文件并显式恢复出厂默认值"
+                "data/defaults.json is corrupt. Saving would overwrite the original file. "
+                "Copy it first, then explicitly restore the built-in defaults."
             )
         current_revision = default_standards_snapshot()["revision"]
         if expected_revision is not None and expected_revision != current_revision:
             raise DefaultsRevisionConflict(
-                "服务器默认标准已被另一个标签页修改；请刷新页面后重新编辑"
+                "Another tab changed the server's default budget standards. Refresh the page and edit them again."
             )
         normalized = _normalize_complete_defaults_payload(payload)
         _write_defaults_file(normalized)
@@ -239,30 +239,30 @@ def save_default_standards(payload: dict, expected_revision: str | None = None) 
 
 
 def restore_builtin_defaults(expected_revision: str | None = None) -> None:
-    """删除已保存的默认标准文件，恢复 core.standards.builtin 内建值。"""
+    """Remove the saved standards file to restore the built-in standards."""
     global _DEFAULTS_LOADED_FROM_FILE, _DEFAULTS_LOAD_ERROR, _SUBSCRIPTIONS_CONFIGURED
     with _DEFAULTS_LOCK:
         current_revision = default_standards_snapshot()["revision"]
         if expected_revision is not None and expected_revision != current_revision:
             raise DefaultsRevisionConflict(
-                "服务器默认标准已被另一个标签页修改；请刷新页面后再恢复出厂默认"
+                "Another tab changed the server's default budget standards. Refresh the page before restoring the built-in defaults."
             )
         if _DEFAULTS_FILE.exists():
             try:
                 _DEFAULTS_FILE.unlink()
             except OSError as exc:
-                raise ValueError(f"删除默认标准文件失败：{exc}") from exc
+                raise ValueError(f"Could not delete the default budget standards file ({exc})") from exc
         _reset_runtime_to_builtin()
         _DEFAULTS_LOADED_FROM_FILE = False
         _DEFAULTS_LOAD_ERROR = None
 
 
 def load_saved_defaults() -> bool:
-    """启动时校验并加载 data/defaults.json；损坏时保留出厂值并记录错误。"""
+    """Load and validate data/defaults.json. If it is corrupt, keep the built-in defaults and record the error."""
     global _DEFAULTS_LOADED_FROM_FILE, _DEFAULTS_LOAD_ERROR
     with _DEFAULTS_LOCK:
-        # 该函数也供备份恢复后重载；先清空旧进程状态，避免文件缺失或损坏时
-        # 继续沿用恢复前的自定义值。
+        # A restore can trigger this load too. Clear the old runtime settings first
+        # so a missing or corrupt file cannot leave earlier customizations active.
         _reset_runtime_to_builtin()
         try:
             data = _read_defaults_file()
@@ -278,7 +278,7 @@ def load_saved_defaults() -> bool:
             normalized = normalize_defaults_document(data)
         except ValueError as exc:
             _DEFAULTS_LOADED_FROM_FILE = False
-            _DEFAULTS_LOAD_ERROR = f"默认预算标准校验失败：{exc}"
+            _DEFAULTS_LOAD_ERROR = f"Could not validate the default budget standards ({exc})"
             return False
         _apply_defaults_dict(normalized)
         _DEFAULTS_LOADED_FROM_FILE = True
@@ -288,9 +288,9 @@ def load_saved_defaults() -> bool:
 
 
 def resolve_standards(overrides=None):
-    """从同一版本的默认值快照调用底层纯解析器。"""
+    """Resolve overrides against a single revision of the defaults."""
     return _resolve_standards(overrides, defaults_snapshot=default_standards_snapshot())
 
 
-# 应用模块初始化只读取用户默认值；校验失败时保留出厂值并记录错误。
+# Read defaults on import. A validation failure keeps the built-in defaults and records the error.
 load_saved_defaults()

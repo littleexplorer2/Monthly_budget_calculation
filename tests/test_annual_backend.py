@@ -10,10 +10,10 @@ import core.rates as core_rates
 import core.rates.cache as core_rates_cache
 import core.rates.normalization as core_rates_normalization
 # -*- coding: utf-8 -*-
-"""全年预算、状态规范化与汇率缓存的后端回归测试。
+"""Backend regression tests for annual budgets, state validation, and rate caching.
 
-测试用例只使用内存数据和 TemporaryDirectory，绝不写入项目 data/**/*.json。
-导入生产模块时会执行其既有的只读默认值加载，但断言不依赖真实默认值内容。
+These tests use in-memory data and TemporaryDirectory for writes.
+Imports perform the existing read-only defaults load, and assertions use synthetic data.
 """
 import datetime as real_datetime
 import json
@@ -51,7 +51,7 @@ class AnnualRateAlgorithmTests(unittest.TestCase):
             list(pd.to_datetime(["2026-01-02", "2026-01-05", "2026-02-03"])),
         )
         self.assertEqual(rates.tolist(), [1.0, 1.0, 10.0])
-        # 直接平均三个实际交易日为 4；不能把一月均值 1 与二月均值 10 再平均成 5.5。
+        # The three trading days average to 4. Averaging the monthly means would give 5.5.
         self.assertEqual(float(rates.mean()), 4.0)
 
     def test_close_series_does_not_fall_back_to_adjusted_close(self):
@@ -140,7 +140,7 @@ class AnnualRateAlgorithmTests(unittest.TestCase):
         self.assertEqual(rates_service._annual_observed_through(stats), "2026-09-24")
 
     def test_budget_rejects_currency_keys_that_collide_after_normalization(self):
-        with self.assertRaisesRegex(ValueError, "币种重复：USD"):
+        with self.assertRaisesRegex(ValueError, "Duplicate annual budget currency USD"):
             core_budget_annual.calculate_annual_budget(
                 {"usd": 1.0, "USD": 2.0}, {"USD": 7.0},
             )
@@ -155,7 +155,7 @@ class AnnualRateAlgorithmTests(unittest.TestCase):
         self.assertEqual(detail_total, result["summary"]["全年预算合计(人民币)"])
 
     def test_budget_rejects_finite_inputs_whose_product_overflows(self):
-        with self.assertRaisesRegex(ValueError, "换算结果超出有限数范围"):
+        with self.assertRaisesRegex(ValueError, "converted annual amount for USD exceeds the finite numeric range"):
             core_budget_annual.calculate_annual_budget(
                 {"USD": 1e308},
                 {"USD": 7.0},
@@ -171,7 +171,7 @@ class AnnualRateAlgorithmTests(unittest.TestCase):
                 contracts_service._annual_bounds(2025),
                 ("2025-01-01", "2025-12-31"),
             )
-            with self.assertRaisesRegex(ValueError, "未来年份"):
+            with self.assertRaisesRegex(ValueError, "future year"):
                 contracts_service._annual_bounds(2027)
 
     def test_trailing_year_bounds_cover_exactly_365_calendar_days(self):
@@ -195,7 +195,7 @@ class AnnualRateAlgorithmTests(unittest.TestCase):
         def download(*args, **kwargs):
             started.set()
             if not release.wait(3):
-                raise TimeoutError("测试下载未解除")
+                raise TimeoutError("Test download was not released")
             return {"USD": fresh}
 
         with mock.patch.object(cache, "_RATES_CACHE", {key: (cache.time.time(), old)}), \
@@ -281,14 +281,14 @@ class AnnualStateTests(unittest.TestCase):
 
     def test_invalid_annual_state_is_rejected_with_its_field_path(self):
         invalid_payloads = [
-            ({"annualBudgetsByYear": {"1999": {"USD": 1}}}, "年份无效"),
-            ({"annualBudgetsByYear": {"2026": {"BAD-KEY": 1}}}, "币种代码无效"),
+            ({"annualBudgetsByYear": {"1999": {"USD": 1}}}, "annualBudgetsByYear has invalid year"),
+            ({"annualBudgetsByYear": {"2026": {"BAD-KEY": 1}}}, "Invalid annual budget currency code"),
             ({"annualBudgetsByYear": {"2026": {"EUR": True}}}, "2026.EUR"),
-            ({"annualResultsByYear": {"9999": {"summary": {}}}}, "年份无效"),
-            ({"annualResultsByYear": {"2026": {}}}, "不能是空结果"),
+            ({"annualResultsByYear": {"9999": {"summary": {}}}}, "annualResultsByYear has invalid year"),
+            ({"annualResultsByYear": {"2026": {}}}, "cannot be empty"),
             ({"annualResultsByYear": {"2026": {
                 "summary": {"全年预算合计(人民币)": 1}, "details": {},
-            }}}, "details 必须是数组"),
+            }}}, "details must be an array"),
             ({"annualResultsByYear": {"2026": {
                 "summary": {"全年预算合计(人民币)": 1},
                 "details": [{"currency": "USD", "amount": 1,
@@ -299,17 +299,17 @@ class AnnualStateTests(unittest.TestCase):
                 "summary": {"全年预算合计(人民币)": 1},
                 "details": [{"currency": "USD", "amount": 1,
                              "average_rate": 1, "cny_amount": 1}],
-            }}}, "year 必须与外层年份一致"),
+            }}}, "year must match the outer year"),
             ({"annualResultsByYear": {"2026": {
                 "summary": {"全年预算合计(人民币)": 2},
                 "details": [{"currency": "USD", "amount": 1,
                              "average_rate": 1, "cny_amount": 1}],
-            }}}, "与明细合计不一致"),
+            }}}, "does not match the sum of its details"),
             ({"annualResultsByYear": {"2026": {
                 "summary": {"全年预算合计(人民币)": 2},
                 "details": [{"currency": "USD", "amount": 1,
                              "average_rate": 1, "cny_amount": 2}],
-            }}}, "与金额乘年平均汇率不一致"),
+            }}}, "cny_amount must equal the amount times the average annual exchange rate"),
             ({"annualResultsByYear": {"2026": {
                 "summary": {"全年预算合计(人民币)": 1},
                 "details": [{"currency": "USD", "amount": 1,
@@ -335,7 +335,7 @@ class AnnualStateTests(unittest.TestCase):
 
     def test_non_object_app_state_is_rejected_but_missing_file_is_empty(self):
         self.assertEqual(state_service._normalize_app_state(None), state_service._empty_app_state())
-        with self.assertRaisesRegex(ValueError, "根节点必须是对象"):
+        with self.assertRaisesRegex(ValueError, "app-state must contain a top-level object"):
             state_service._normalize_app_state([])
 
     def test_corrupt_selection_and_map_fields_are_not_silently_discarded(self):
@@ -345,10 +345,10 @@ class AnnualStateTests(unittest.TestCase):
             ({"month": 13}, "app-state.month"),
             ({"resultsByMonth": []}, "app-state.resultsByMonth"),
             ({"annualBudgetsByYear": []}, "app-state.annualBudgetsByYear"),
-            ({"optionsByMonth": {"2026-00": {}}}, "optionsByMonth 月份无效"),
-            ({"overridesByMonth": {"not-a-month": {}}}, "overridesByMonth 月份无效"),
-            ({"resultsByMonth": {"2026-1": {}}}, "resultsByMonth 月份无效"),
-            ({"optionsByMonth": {"2026-09": []}}, "optionsByMonth.2026-09 必须是对象"),
+            ({"optionsByMonth": {"2026-00": {}}}, "optionsByMonth has an invalid month"),
+            ({"overridesByMonth": {"not-a-month": {}}}, "overridesByMonth has an invalid month"),
+            ({"resultsByMonth": {"2026-1": {}}}, "resultsByMonth has an invalid month"),
+            ({"optionsByMonth": {"2026-09": []}}, r"optionsByMonth\.2026-09 must be an object"),
         ]
         for payload, message in invalid_payloads:
             with self.subTest(payload=payload):
@@ -545,7 +545,7 @@ class ItineraryValidationTests(unittest.TestCase):
             "B": {"type": "variable", "currency": "CNY"},
         }
 
-        with self.assertRaisesRegex(ValueError, "同一天只能属于一个地点"):
+        with self.assertRaisesRegex(ValueError, "Assign each day to one location"):
             budget_service._expand_itinerary(entries, 2026, 9, registry)
 
 

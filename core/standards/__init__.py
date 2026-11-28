@@ -1,4 +1,4 @@
-"""标准模块的公共接口。"""
+"""Public interface for budget standards."""
 
 from .builtin import builtin_standards_snapshot
 from .service import normalize_defaults_payload, resolve_standards, validate_amount

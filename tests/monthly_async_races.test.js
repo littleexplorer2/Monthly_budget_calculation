@@ -16,10 +16,10 @@ async function waitFor(predicate) {
     if (predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  assert.fail('等待异步请求超时');
+  assert.fail('Timed out waiting for the asynchronous request');
 }
 
-test('统计面板已删除月度汇率走势分区和独立月度汇率请求', async () => {
+test('The dashboard omits a separate monthly exchange rate chart and request', async () => {
   const { app, doc, requests } = createApp();
   await app.init();
 
@@ -37,7 +37,7 @@ test('统计面板已删除月度汇率走势分区和独立月度汇率请求',
   );
 });
 
-test('月度计算期间切月后，响应仍保存到发起月份且不污染当前月份结果', async () => {
+test('Changing months during calculation saves the response to the originating month', async () => {
   const calculation = deferred();
   const initialState = { version: 1, year: 2026, month: 9, itineraryByMonth: {
     '2026-09': { Shenzhen: [{ start: '2026-09-01', end: '2026-09-02' }] },
@@ -72,17 +72,17 @@ test('月度计算期间切月后，响应仍保存到发起月份且不污染�
   assert.equal(app.state.month, 10);
   assert.equal(app.state.monthsByKey['2026-09'].result.summary['总预算(人民币)'], 321);
   assert.equal(app.state.monthsByKey['2026-10'].result, null);
-  assert.equal(app.state.calcResult, null, '当前十月不应展示九月返回的结果');
+  assert.equal(app.state.calcResult, null, 'October should stay clear of the September result');
   assert.equal(doc.querySelector('#tab-result').classList.contains('active'), false,
-    '切到十月后，九月响应不应强制跳转到结果页');
+    'Keep the selected tab when the September response arrives in October');
 
   assert.equal(requests.some((request) => (
     request.url === '/api/months/2026-09' && request.method === 'PUT'
       && request.body.data.result
-  )), false, '计算结果只由 calculate-and-save 端点落盘');
+  )), false, 'Only the calculate-and-save endpoint persists the result');
 });
 
-test('月度计算期间输入发生变化时，后端 revision CAS 拒绝保存旧结果', async () => {
+test('The server revision check rejects a stale result after an input changes', async () => {
   const calculation = deferred();
   const initialState = { version: 1, year: 2026, month: 9, itineraryByMonth: {
     '2026-09': { Shenzhen: [{ start: '2026-09-01', end: '2026-09-02' }] },

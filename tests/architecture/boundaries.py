@@ -1,4 +1,4 @@
-"""只读架构门禁：通过 AST 检查真实导入路径，不执行生产代码。"""
+"""Check actual import paths with AST inspection without running production code."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def _cycles(graph: dict[str, set[str]]) -> list[str]:
 
 
 def python_dependency_violations(sources: dict[str, str]) -> list[str]:
-    """检查所有静态 import（含函数体内），同模块内部引用不构成越界。"""
+    """Check static imports, including imports in functions. Allow imports within the same module."""
     violations: list[str] = []
     graph: dict[str, set[str]] = {}
     known = {
@@ -83,38 +83,38 @@ def python_dependency_violations(sources: dict[str, str]) -> list[str]:
         try:
             tree = ast.parse(source, filename=path)
         except SyntaxError as error:
-            violations.append(f"{path}:{error.lineno}: Python 语法错误：{error.msg}")
+            violations.append(f"{path}:{error.lineno}: Python syntax error ({error.msg})")
             continue
         for node in ast.walk(tree):
             if (owner in {"core.budget", "core.standards"}
                     and isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                     and node.func.id == "open"):
-                violations.append(f"{path}:{node.lineno}: 纯计算模块不得直接读写文件")
+                violations.append(f"{path}:{node.lineno}: Pure calculation modules may not perform direct file I/O")
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
             for target in _import_targets(node, module, path.endswith("/__init__.py"), source_modules):
                 root = target.split(".")[0]
                 location = f"{path}:{node.lineno}"
                 if root in {"functions", "main_web"}:
-                    violations.append(f"{location}: 生产模块不得依赖兼容入口 {target}")
+                    violations.append(f"{location}: Production modules may not depend on compatibility entry points ({target})")
                 if layer == "core" and root in {"application", "web", "fastapi"}:
-                    violations.append(f"{location}: 底层不得反向依赖 {target}")
+                    violations.append(f"{location}: Core modules may not depend on application or frontend code ({target})")
                 if layer == "application" and root == "web":
-                    violations.append(f"{location}: 应用层不得依赖前端 {target}")
+                    violations.append(f"{location}: Application modules may not depend on frontend code ({target})")
                 if owner in {"core.budget", "core.standards"} and root in {
                     "os", "pathlib", "requests", "yfinance", "urllib", "http",
                     "socket", "subprocess", "shutil", "tempfile",
                 }:
-                    violations.append(f"{location}: 纯计算模块不得直接依赖 I/O 库 {target}")
+                    violations.append(f"{location}: Pure calculation modules may not depend directly on I/O libraries ({target})")
                 dependency = _owner(target)
                 if dependency and dependency not in known:
-                    violations.append(f"{location}: 引用了未登记的模块 {dependency}")
+                    violations.append(f"{location}: Import from an unregistered module ({dependency})")
                 if dependency and dependency != owner:
                     if len(target.split(".")) > 2:
-                        violations.append(f"{location}: 跨模块只能使用公开入口，不能导入 {target}")
+                        violations.append(f"{location}: Cross-module imports must use public entry points ({target})")
                     if owner:
                         graph[owner].add(dependency)
-    violations.extend(f"Python 模块循环依赖：{cycle}" for cycle in _cycles(graph))
+    violations.extend(f"Python module dependency cycle ({cycle})" for cycle in _cycles(graph))
     return violations
 
 
@@ -123,21 +123,21 @@ def python_layout_violations(root: Path) -> list[str]:
     for layer, modules in PYTHON_MODULES.items():
         directory = root / layer
         if not (directory / "__init__.py").is_file():
-            violations.append(f"{layer}/ 缺少包入口 __init__.py")
+            violations.append(f"{layer}/ is missing the package entry point __init__.py")
         if not directory.is_dir():
             continue
         for path in sorted(directory.glob("*.py")):
             if path.name != "__init__.py":
-                violations.append(f"{path.relative_to(root)}: 实现必须放入独立模块目录")
+                violations.append(f"{path.relative_to(root)} must keep implementation in a dedicated module directory")
         discovered = {
             path.name for path in directory.iterdir()
             if path.is_dir() and path.name != "__pycache__" and any(path.rglob("*.py"))
         }
         for extra in sorted(discovered - set(modules)):
-            violations.append(f"{layer}/{extra}/ 未登记在模块清单中")
+            violations.append(f"{layer}/{extra}/ is missing from the module manifest")
         for module in modules:
             if not (directory / module / "__init__.py").is_file():
-                violations.append(f"{layer}/{module}/ 缺少公开入口 __init__.py")
+                violations.append(f"{layer}/{module}/ is missing the public entry point __init__.py")
     return violations
 
 
@@ -150,7 +150,7 @@ def python_sources(root: Path) -> dict[str, str]:
 
 
 def compatibility_violations(path: str, source: str) -> list[str]:
-    """兼容入口可以导入与委托，不能重新持有实现、状态或计算公式。"""
+    """Limit compatibility entry points to imports and delegation."""
     tree = ast.parse(source, filename=path)
     violations: list[str] = []
     implementation_nodes = (
@@ -160,12 +160,12 @@ def compatibility_violations(path: str, source: str) -> list[str]:
     )
     for node in ast.walk(tree):
         if isinstance(node, implementation_nodes):
-            violations.append(f"{path}:{node.lineno}: 兼容入口不能承载计算、循环或资源操作")
+            violations.append(f"{path}:{node.lineno}: Compatibility entry points may not contain calculations, loops, or resource operations")
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if path == "main_web.py" or node.decorator_list:
-                violations.append(f"{path}:{node.lineno}: 启动或路由实现必须位于应用模块")
+                violations.append(f"{path}:{node.lineno}: Startup and routing must live in application modules")
         if isinstance(node, ast.Return) and not isinstance(node.value, ast.Call):
-            violations.append(f"{path}:{node.lineno}: 兼容函数必须返回被委托接口的结果")
+            violations.append(f"{path}:{node.lineno}: Compatibility functions must return the delegated result")
         if isinstance(node, ast.Import):
             targets = [name.name for name in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -175,10 +175,10 @@ def compatibility_violations(path: str, source: str) -> list[str]:
         for target in targets:
             parts = target.split(".")
             if len(parts) != 2 or parts[0] not in PYTHON_MODULES:
-                violations.append(f"{path}:{node.lineno}: 兼容入口只能引用分层模块公开入口 {target}")
+                violations.append(f"{path}:{node.lineno}: Compatibility entry points must import from public module entry points ({target})")
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             names = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(not isinstance(name, ast.Name) or name.id != "__all__" for name in names):
-                violations.append(f"{path}:{node.lineno}: 兼容入口不得保存运行时状态")
+                violations.append(f"{path}:{node.lineno}: Compatibility entry points may not store runtime state")
     return violations

@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createApp } = require('./helpers/dom-stub');
 
-test('订阅固定预算只显示 CNY、HKD、USD，年度预算沿用同一顺序', async () => {
+test('Subscription budgets and annual budgets show CNY, HKD, and USD in the same order', async () => {
   const { app, doc } = createApp();
   await app.init();
   app.state.standards.fixed.Mainland = {

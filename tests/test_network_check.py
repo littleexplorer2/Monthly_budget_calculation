@@ -1,4 +1,4 @@
-"""Yahoo Finance 连通性探测契约；全部下载调用均使用固定桩。"""
+"""Verify the Yahoo Finance connectivity probe using stubbed downloads."""
 
 from __future__ import annotations
 
@@ -64,9 +64,9 @@ class NetworkCheckTests(unittest.TestCase):
 
         self.assertFalse(body["ok"])
         self.assertEqual(body["reason"], "timeout")
-        self.assertIn("响应超时", body["hint"])
+        self.assertIn("Yahoo Finance timed out", body["hint"])
         self.assertNotIn("VPN", body["hint"])
-        self.assertNotIn("网络异常", body["hint"])
+        self.assertNotIn("network error", body["hint"].lower())
 
     def test_download_error_is_source_failure_not_a_categorical_network_diagnosis(self):
         with mock.patch.object(
@@ -80,7 +80,7 @@ class NetworkCheckTests(unittest.TestCase):
         self.assertEqual(body["reason"], "source_unavailable")
         self.assertIn("fixture failure", body["error"])
         self.assertIn("Yahoo Finance", body["hint"])
-        self.assertNotIn("网络异常", body["hint"])
+        self.assertNotIn("network error", body["hint"].lower())
 
 
 if __name__ == "__main__":

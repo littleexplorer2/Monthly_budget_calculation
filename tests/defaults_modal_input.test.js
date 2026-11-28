@@ -1,12 +1,12 @@
 'use strict';
 
 /**
- * 默认预算标准弹窗的输入回归测试。
+ * Input regression tests for the default settings dialog.
  *
- * 背景：弹窗里每次输入都会刷新「与默认值不同」标记。如果刷新方式是**整块重绘**，
- * 正在编辑的输入框会被替换成新节点：后续按键落在旧节点上，界面表现为
- * 「数字没反应 / 输入错位 / 必须重新点一次输入框」。
- * 这里用可交互的 DOM 桩（tests/helpers/dom-stub.js）真实触发 input 事件来盯住这一点。
+ * Every keystroke refreshes the indicator for values that differ from their defaults.
+ * Rebuilding the whole dialog replaces the active input node, so later keystrokes
+ * enter the old node and force the user to focus the new input again.
+ * Dispatch input events through the DOM stub to exercise the same path as typing.
  */
 
 const assert = require('node:assert/strict');
@@ -19,7 +19,7 @@ function defaultSubscriptionInput(doc, field) {
   return doc.querySelector(`[data-default-subscription-id="default-one"] [data-default-subscription-field="${field}"]`);
 }
 
-/** 逐字符输入（输入框保持焦点，值随按键累积），返回过程中的焦点变化 */
+/** Type one character at a time and record the input focus on each step. */
 function typeInto(doc, input, text) {
   const steps = [];
   let value = '';
@@ -36,7 +36,7 @@ async function openDefaultsWithAll(region) {
   const meta = defaultMetaFixture();
   meta.default_subscriptions_configured = true;
   meta.default_subscriptions = [{
-    id: 'default-one', name: '默认会员', currency: 'CNY', cycle: 'monthly',
+    id: 'default-one', name: 'Default membership', currency: 'CNY', cycle: 'monthly',
     amount: 29, includeByDefault: true,
   }];
   const { doc, app } = createApp({ meta });
@@ -53,10 +53,10 @@ async function openDefaultsWithAll(region) {
   return { doc, app };
 }
 
-test('输入时不会替换正在编辑的输入框节点（连续输入不丢字符、不丢焦点）', async () => {
+test('Typing keeps the active input node, all characters, and focus', async () => {
   const { doc, app } = await openDefaultsWithAll('Overseas');
   const input = defaultSubscriptionInput(doc, 'name');
-  assert.ok(input, '弹窗里应显示默认订阅项目');
+  assert.ok(input, 'The dialog should show the default subscription');
 
   input.focus();
   const nodeIdentity = [];
@@ -75,68 +75,68 @@ test('输入时不会替换正在编辑的输入框节点（连续输入不丢�
     { sameNode: true, focused: true },
     { sameNode: true, focused: true },
     { sameNode: true, focused: true },
-  ], '输入过程中输入框节点必须保持不变且保持焦点（整块重绘会导致后续按键写进旧节点）');
+  ], 'Keep the same focused node through the entire input sequence');
   assert.equal(input.value, '957');
   assert.equal(app.state.defaultsDraft.subscriptions[0].name, '957');
 });
 
-test('弹窗里改默认预算不会改动当月数值', async () => {
+test('Editing default amounts keeps the current month values intact', async () => {
   const { doc, app } = await openDefaultsWithAll('Overseas');
   const monthBefore = JSON.stringify(app.state.standards);
   const input = defaultSubscriptionInput(doc, 'amount');
   input.focus();
   const steps = typeInto(doc, input, '120');
 
-  assert.equal(steps.every((s) => s.focused), true, '每一步都应保持焦点');
+  assert.equal(steps.every((s) => s.focused), true, 'Keep focus on each step');
   assert.equal(app.state.defaultsDraft.subscriptions[0].amount, 120);
-  assert.equal(JSON.stringify(app.state.standards), monthBefore, '当月标准不应被弹窗编辑改动');
+  assert.equal(JSON.stringify(app.state.standards), monthBefore, 'Dialog edits should leave this month’s standards unchanged');
 });
 
-test('每日、旅居与默认订阅输入都保持节点与焦点', async () => {
+test('Daily, travel, and default subscription inputs keep their nodes and focus', async () => {
   const { doc, app } = await openDefaultsWithAll('Mainland');
   const cases = [
     { sel: '.defaults-editor input[data-cat="variable"][data-loc="Shenzhen"]', text: '123' },
     { sel: '.defaults-editor input[data-cat="travel"][data-loc="Shanghai"][data-curr="CNY"][data-field="daily"]', text: '199' },
     { sel: '.defaults-editor input[data-cat="travel"][data-loc="Shanghai"][data-curr="CNY"][data-field="once"]', text: '299' },
-    { sel: '[data-default-subscription-id="default-one"] [data-default-subscription-field="name"]', text: '会员' },
+    { sel: '[data-default-subscription-id="default-one"] [data-default-subscription-field="name"]', text: 'Membership' },
     { sel: '[data-default-subscription-id="default-one"] [data-default-subscription-field="amount"]', text: '55' },
   ];
   for (const c of cases) {
     const input = doc.querySelector(c.sel);
-    assert.ok(input, `应找到输入框: ${c.sel}`);
+    assert.ok(input, `Expected the input ${c.sel}`);
     input.focus();
     const steps = typeInto(doc, input, c.text);
-    assert.equal(steps.every((s) => s.focused), true, `${c.sel} 输入过程中丢了焦点`);
-    assert.equal(doc.querySelector(c.sel), input, `${c.sel} 输入过程中节点被替换`);
-    assert.equal(input.value, c.text, `${c.sel} 值应为 ${c.text}`);
+    assert.equal(steps.every((s) => s.focused), true, `${c.sel} lost focus while typing`);
+    assert.equal(doc.querySelector(c.sel), input, `${c.sel} was replaced while typing`);
+    assert.equal(input.value, c.text, `Expected ${c.sel} to contain ${c.text}`);
   }
 });
 
-test('标记随输入即时出现，且不会破坏同行的其它输入框', async () => {
+test('Update the difference marker as the user types and preserve other inputs', async () => {
   const { doc, app } = await openDefaultsWithAll('Mainland');
   const daily = doc.querySelector('.defaults-editor input[data-cat="variable"][data-loc="Shenzhen"]');
   const subscription = defaultSubscriptionInput(doc, 'name');
   assert.ok(daily && subscription);
-  assert.equal(daily.closest('.budget-row').querySelector('.chip-diff'), null, '初始不应有差异标记');
+  assert.equal(daily.closest('.budget-row').querySelector('.chip-diff'), null, 'The difference marker should start hidden');
 
   daily.focus();
   typeInto(doc, daily, '200');
   const chip = daily.closest('.budget-row').querySelector('.chip-diff');
-  assert.ok(chip, '改动后应出现「与已保存默认值不同」标记');
-  assert.match(chip.textContent, /与已保存默认值不同/);
-  assert.equal(defaultSubscriptionInput(doc, 'name'), subscription, '订阅输入框不应被预算标记刷新重建');
+  assert.ok(chip, 'Editing a value should show the saved-default difference marker');
+  assert.match(chip.textContent, /Differs from saved default/);
+  assert.equal(defaultSubscriptionInput(doc, 'name'), subscription, 'Keep the subscription input node when updating the budget marker');
 
-  // 还原回已保存默认值 → 标记消失
+  // Restoring the saved default removes the marker
   const row = daily.closest('.budget-row');
   const revert = row.querySelector('button[data-action="revert-row"]');
-  assert.ok(revert, '标记里应有还原按钮');
+  assert.ok(revert, 'The marker should include a Restore button');
   revert.dispatchEvent({ type: 'click', bubbles: true, target: revert });
   assert.equal(doc.querySelector('.defaults-editor input[data-cat="variable"][data-loc="Shenzhen"]')
     .closest('.budget-row').querySelector('.chip-diff'), null,
-    '还原后标记应消失');
+    'Restoring the default should remove the marker');
 });
 
-test('当月面板的输入同样不会替换节点（回归对照）', async () => {
+test('Typing in this month’s panel also keeps the active input node', async () => {
   const { doc, app } = createApp();
   await app.init();
   await sleep(50);
@@ -147,10 +147,10 @@ test('当月面板的输入同样不会替换节点（回归对照）', async ()
 
   const sel = '#variable-standards-table input[data-cat="variable"][data-loc="Shenzhen"]';
   const input = doc.querySelector(sel);
-  assert.ok(input, '当月面板应有深圳行');
+  assert.ok(input, 'This month’s panel should include a Shenzhen row');
   input.focus();
   const steps = typeInto(doc, input, '130');
-  assert.equal(steps.every((s) => s.focused), true, '当月输入过程中丢了焦点');
-  assert.equal(doc.querySelector(sel), input, '当月输入过程中节点被替换');
+  assert.equal(steps.every((s) => s.focused), true, 'This month’s input lost focus while typing');
+  assert.equal(doc.querySelector(sel), input, 'This month’s input node was replaced while typing');
   assert.equal(app.state.standards.variable.Shenzhen.CNY, 130);
 });

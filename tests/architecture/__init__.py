@@ -1,1 +1,1 @@
-"""三层模块结构与依赖边界的可执行检查。"""
+"""Checks for the three-layer module structure and its dependency boundaries."""

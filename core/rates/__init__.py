@@ -1,4 +1,4 @@
-"""汇率模块公共接口；磁盘缓存策略由应用层持有。"""
+"""Public interface for exchange rates. Disk cache policy lives in application."""
 
 from .cache import (
     RATES_CACHE_DEFAULT_TTL,

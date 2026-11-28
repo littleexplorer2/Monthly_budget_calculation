@@ -1,5 +1,5 @@
-/* 地点选择及日历交互展示。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Location selection and calendar interactions.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -9,7 +9,7 @@
       const { state } = stateModule;
 
       /* --------------------------------------------------------------------------
-       * 地点选择 chips
+       * Location selection chips
        * ------------------------------------------------------------------------ */
       function renderLocChips() {
         const settleBox = sharedModule.$('#loc-chips-settle');
@@ -41,18 +41,18 @@
           let sub;
           if (loc.category === 'travel') {
             const st = state.standards.travel[loc.key] && state.standards.travel[loc.key][loc.currency];
-            sub = `每日 ${st ? st.daily : loc.daily} · 单次 ${st ? st.once : loc.once}`;
+            sub = `Daily ${st ? st.daily : loc.daily} · Once ${st ? st.once : loc.once}`;
           } else {
             const v = state.standards.variable[loc.key] && state.standards.variable[loc.key][loc.currency];
-            sub = `每日 ${v != null ? v : loc.default}`;
+            sub = `Daily ${v != null ? v : loc.default}`;
           }
-          if (isCustom) sub += ' · 新建';
-          el.innerHTML = `<i class="chip-dot"></i>${sharedModule.esc(loc.name)}<span class="chip-sub">${sharedModule.esc(sub)} ${sharedModule.esc(loc.currency)}</span>`;
+          if (isCustom) sub += ' · Custom';
+          el.innerHTML = `<i class="chip-dot"></i>${sharedModule.esc(locationsModule.displayLocationName(loc.key, loc.name))}<span class="chip-sub">${sharedModule.esc(sub)} ${sharedModule.esc(loc.currency)}</span>`;
           (loc.category === 'travel' ? travelBox : settleBox).appendChild(el);
         }
 
         if (showTravel && travelCount === 0) {
-          travelBox.innerHTML = '<p class="empty">请先在上方选择旅居地点</p>';
+          travelBox.innerHTML = '<p class="empty">Choose a travel location above.</p>';
         }
         feedbackModule.setElVisible(travelGroup, showTravel);
       }
@@ -65,7 +65,7 @@
       }
 
       /* --------------------------------------------------------------------------
-       * 日历组件（周一开头，点击两个日期选时间段）
+       * Calendar with weeks starting on Monday and two-click date range selection.
        * ------------------------------------------------------------------------ */
       function buildBookedMap() {
         const map = new Map();
@@ -86,18 +86,18 @@
       function renderCalendar() {
         const y = state.year;
         const m = state.month;
-        sharedModule.$('#cal-title').textContent = `${y}年${m}月`;
+        sharedModule.$('#cal-title').textContent = `${y}-${sharedModule.pad2(m)}`;
 
         const first = new Date(y, m - 1, 1);
         const daysInMonth = new Date(y, m, 0).getDate();
-        const offset = (first.getDay() + 6) % 7; // 周一开头
+        const offset = (first.getDay() + 6) % 7; // The week starts on Monday.
         const booked = service.buildBookedMap();
         const now = new Date();
         const todayStr = sharedModule.dateStr(now.getFullYear(), now.getMonth() + 1, now.getDate());
         const { start: selStart, end: selEnd } = state.calSel;
 
         let html = '';
-        for (const w of ['一', '二', '三', '四', '五', '六', '日']) {
+        for (const w of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
           html += `<div class="cal-dow">${w}</div>`;
         }
         for (let i = 0; i < offset; i++) html += '<div class="cal-cell empty"></div>';
@@ -113,7 +113,7 @@
           if (booked.has(ds)) {
             const loc = booked.get(ds);
             cls += ' booked' + (loc === state.activeLocation ? ' booked-active' : '');
-            styleAttr = ` style="${locationsModule.locColorVars(loc)}"`; // 按地点颜色标注
+            styleAttr = ` style="${locationsModule.locColorVars(loc)}"`; // Use the location color.
           }
           if (selStart) {
             if (selEnd) {

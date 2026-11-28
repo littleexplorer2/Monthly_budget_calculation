@@ -1,6 +1,6 @@
 'use strict';
 
-/** 新预算模型只展示每日预算与订阅月均固定预算两张明细卡。 */
+/** Results show daily budgets and monthly subscription equivalents in two detail cards. */
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -63,19 +63,25 @@ async function renderWith(result) {
   return { doc, app };
 }
 
-test('结果页只保留每日与订阅固定预算两张明细卡', async () => {
-  const { doc } = await renderWith(calcResult());
+test('The results page shows only daily and subscription fixed budget details', async () => {
+  const result = calcResult();
+  const originalResult = JSON.stringify(result);
+  const { doc } = await renderWith(result);
 
   assert.ok(doc.querySelector('.result-details .result-details-wide #daily-details-table'));
   assert.equal(doc.querySelectorAll('.result-details > .sheet').length, 2);
   assert.equal(doc.querySelector('#extra-details-table'), null);
-  assert.deepEqual(rowTypes(doc, 'daily-details-table'), ['可变预算', '旅居每日预算']);
-  assert.deepEqual(rowTypes(doc, 'fixed-details-table'), ['固定预算', '固定预算', '旅居一次性费用']);
+  assert.deepEqual(rowTypes(doc, 'daily-details-table'), ['Variable Budget', 'Daily Travel Budget']);
+  assert.deepEqual(rowTypes(doc, 'fixed-details-table'), ['Fixed Budget', 'Fixed Budget', 'One-Time Travel Cost']);
   assert.deepEqual(rowCells(doc, 'fixed-details-table')[0].slice(0, 4),
-    ['内地', '固定预算', 'CNY', '64.00']);
+    ['Mainland China', 'Fixed Budget', 'CNY', '64.00']);
+  assert.equal(doc.querySelector('#result-title').textContent, 'Results · 2026-09');
+  assert.deepEqual(rowCells(doc, 'daily-details-table').map(([location]) => location),
+    ['Shenzhen', 'Shanghai']);
+  assert.equal(JSON.stringify(result), originalResult);
 });
 
-test('可变与固定两张表的合计正好等于本月总预算', async () => {
+test('The variable and fixed subtotals add up to the full monthly budget', async () => {
   const { doc } = await renderWith(calcResult());
 
   assert.equal(doc.querySelector('#daily-details-total').textContent, '¥ 810.00');
@@ -84,23 +90,49 @@ test('可变与固定两张表的合计正好等于本月总预算', async () =>
   assert.match(doc.querySelector('#result-summary').textContent, /¥ 1,230\.20/);
 });
 
-test('新预算模型的总额胶囊不再出现额外预算', async () => {
-  const { doc } = await renderWith(calcResult());
-  const hero = doc.querySelector('#result-summary').textContent;
-  assert.match(hero, /可变 ¥ 810\.00/);
-  assert.match(hero, /固定 ¥ 420\.20/);
-  assert.doesNotMatch(hero, /额外/);
+test('Known historical warnings render in English and preserve the saved result', async () => {
+  const result = calcResult();
+  result.stale = true;
+  result.staleReason = '月份输入已更新，请重新计算';
+  result.warnings = [
+    '旅居选择仅包含 2 个地点，已排除 3 天未选中的旅居行程',
+    '未勾选「包含旅居」，已排除 4 天旅居行程及其单次费用',
+    '已自动合并 5 天重复行程（同地点重叠日期只计一次）',
+    '2026-09 月首日暂无可用行情，已使用 2026-08 月平均汇率计算',
+    '原始备注',
+  ];
+  const originalResult = JSON.stringify(result);
+  const { doc } = await renderWith(result);
+  const visibleWarnings = doc.querySelectorAll('#result-warnings .warn-item').map((node) => node.textContent);
+
+  assert.deepEqual(visibleWarnings, [
+    '⚠ Saved result needs recalculation before it can be used for monthly comparison. Monthly inputs changed.',
+    '⚠ Travel is limited to 2 selected locations. Excluded 3 days at unselected locations.',
+    '⚠ Include travel is off. Excluded 4 travel days and their one-time costs.',
+    '⚠ Combined 5 duplicate itinerary days. Overlapping dates at the same location count once.',
+    '⚠ No exchange rates were available on the first day of 2026-09. This calculation uses the average rates for 2026-08.',
+    '⚠ 原始备注',
+  ]);
+  assert.equal(JSON.stringify(result), originalResult);
 });
 
-test('旧结果仍可追溯旧额外金额，但不会恢复额外预算编辑或明细卡', async () => {
+test('The new budget total omits extra expenses', async () => {
+  const { doc } = await renderWith(calcResult());
+  const hero = doc.querySelector('#result-summary').textContent;
+  assert.match(hero, /Variable ¥ 810\.00/);
+  assert.match(hero, /Fixed ¥ 420\.20/);
+  assert.doesNotMatch(hero, /extra/i);
+});
+
+test('Legacy extra expenses stay visible in the summary alone', async () => {
   const { doc } = await renderWith(calcResult({ legacyExtra: true }));
-  assert.deepEqual(rowTypes(doc, 'fixed-details-table'), ['固定预算', '固定预算', '旅居一次性费用']);
+  assert.deepEqual(rowTypes(doc, 'fixed-details-table'), ['Fixed Budget', 'Fixed Budget', 'One-Time Travel Cost']);
   assert.equal(doc.querySelector('#fixed-details-total').textContent, '¥ 420.20');
-  assert.match(doc.querySelector('#result-summary').textContent, /旧额外 ¥ 71\.00/);
+  assert.match(doc.querySelector('#result-summary').textContent, /Legacy extra ¥ 71\.00/);
   assert.equal(doc.querySelector('#extra-details-table'), null);
 });
 
-test('清空结果时两张表与合计一起清空', async () => {
+test('Clearing a result resets both tables and subtotals', async () => {
   const { doc, app } = await renderWith(calcResult());
   app.clearResult();
   for (const id of ['daily-details-table', 'fixed-details-table']) {

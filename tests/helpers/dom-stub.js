@@ -1,12 +1,12 @@
 'use strict';
 
 /**
- * 测试用的最小 DOM 实现 + app.js 加载器。
+ * Minimal DOM implementation and app.js loader for frontend tests.
  *
- * 为什么不用空对象桩：预算标准页的输入交互涉及「节点身份」「事件冒泡」「焦点」
- * 三件事，空桩测不出「重绘把正在编辑的输入框替换掉，后续按键写到旧节点」这类真实缺陷。
- * 这里实现够用的子集：HTML 模板解析、querySelector（后代 / 子代 / 属性 / :scope）、
- * 事件冒泡、focus/activeElement、innerHTML/outerHTML 赋值。
+ * The budget standards tests need node identity, event bubbling, and focus to catch
+ * full redraws that replace an active input while the user is typing.
+ * Supports HTML parsing, common selectors (descendant, child, attribute, :scope),
+ * event bubbling, focus and activeElement, and innerHTML/outerHTML assignment.
  */
 
 const fs = require('node:fs');
@@ -138,7 +138,7 @@ class El {
       this._htmlCache = null;
       return;
     }
-    throw new Error(`insertAdjacentHTML 不支持的位置: ${position}`);
+    throw new Error(`Unsupported insertAdjacentHTML position ${position}`);
   }
   remove() {
     this._detachFocus();
@@ -220,7 +220,7 @@ class TextNode {
   get textContent() { return this.text; }
 }
 
-/* ---------- 选择器 ---------- */
+/* ---------- Selectors ---------- */
 function parseSimple(sel) {
   const out = { tag: null, id: null, classes: [], attrs: [] };
   const re = /([a-zA-Z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:([~^$*|]?=)"([^"]*)"|([~^$*|]?=)'([^']*)')?\]|:scope/g;
@@ -250,7 +250,7 @@ function matchesSimple(el, simple) {
   return true;
 }
 
-/** 按组合符切分（忽略 [] 与引号内部的分隔符） */
+/** Split on combinators outside brackets and quotes. */
 function tokenize(selector) {
   const tokens = [];
   let buf = '';
@@ -340,7 +340,7 @@ function queryAll(root, selector, firstOnly) {
   return out;
 }
 
-/* ---------- HTML 解析 ---------- */
+/* ---------- HTML parsing ---------- */
 function findTagEnd(html, start) {
   let quote = null;
   for (let i = start; i < html.length; i += 1) {
@@ -416,7 +416,7 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-/** 固定、最小且与用户 data/ 完全隔离的 /api/meta 测试夹具。 */
+/** Fixed /api/meta fixture based on the factory values and isolated from data/. */
 function defaultMetaFixture() {
   return {
     default_standards: {
@@ -444,7 +444,7 @@ function defaultMetaFixture() {
       { key: 'Taipei', name: '台北', category: 'travel', currency: 'TWD' },
       { key: 'Bangkok', name: '曼谷', category: 'travel', currency: 'THB' },
     ],
-    regions: [{ key: 'Mainland', name: '内地' }, { key: 'Overseas', name: '境外' }],
+    regions: [{ key: 'Mainland', name: 'Mainland China' }, { key: 'Overseas', name: 'Overseas' }],
     currencies: ['CNY', 'HKD', 'USD', 'TWD', 'THB'],
     currency_priority: ['CNY', 'HKD', 'USD'],
     currency_names: {
@@ -525,17 +525,17 @@ function stateFixtureV2(raw, meta) {
 }
 
 /**
- * 用真实 index.html + app.js 装配一个可交互的应用实例。
- * @param {object} options.meta  可注入的 /api/meta 返回；默认用内存固定夹具
- * @param {object} options.state  可注入的 v2 月份与全局状态夹具
- * @param {boolean|object|function} options.statePutFailure  模拟 v2 月份/全局写入失败
- * @param {object|function} options.monthlyBudget 可注入的 POST /api/months/{month}/calculate 返回
- * @param {object|function} options.backups 可注入的 GET /api/backups 返回
- * @param {object|function} options.restoreBackup 可注入的 POST /api/backups/restore 返回
- * @param {object|function} options.annualRates  可注入的 GET /api/annual-rates 返回
- * @param {object|function} options.assetRates   可注入的 GET /api/asset-rates 返回
- * @param {object|function} options.annualBudget 可注入的 POST /api/annual-budget 返回
- * @param {object|function} options.networkCheck 可注入的 GET /api/network-check 返回
+ * Assemble an interactive app instance with the real index.html and app.js.
+ * @param {object} options.meta  Mock /api/meta response; defaults to a fixed in-memory fixture
+ * @param {object} options.state  Mock v2 month and global records
+ * @param {boolean|object|function} options.statePutFailure  Simulate failures while writing v2 month or global records
+ * @param {object|function} options.monthlyBudget Mock response for POST /api/months/{month}/calculate
+ * @param {object|function} options.backups Mock response for GET /api/backups
+ * @param {object|function} options.restoreBackup Mock response for POST /api/backups/restore
+ * @param {object|function} options.annualRates  Mock response for GET /api/annual-rates
+ * @param {object|function} options.assetRates   Mock response for GET /api/asset-rates
+ * @param {object|function} options.annualBudget Mock response for POST /api/annual-budget
+ * @param {object|function} options.networkCheck Mock response for GET /api/network-check
  */
 function createApp(options = {}) {
   const root = path.join(__dirname, '..', '..');
@@ -592,7 +592,7 @@ function createApp(options = {}) {
         return {
           ok: false,
           status: Number(failure.status) || 503,
-          json: async () => failure.body || { error: { code: 'state_write_failed', message: '测试：状态写入失败' } },
+          json: async () => failure.body || { error: { code: 'state_write_failed', message: 'Test state write failure' } },
         };
       };
       if (u.includes('/api/meta')) return send(meta);
@@ -687,7 +687,7 @@ function createApp(options = {}) {
             return {
               ok: false,
               status: 409,
-              json: async () => ({ error: { code: 'STATE_CONFLICT', message: '计算期间月份输入已变化' } }),
+              json: async () => ({ error: { code: 'STATE_CONFLICT', message: 'Monthly inputs changed during calculation' } }),
             };
           }
           entity.revision += 1;
@@ -704,7 +704,7 @@ function createApp(options = {}) {
           if (failed) return failed;
           const current = serverMonths[key];
           if (!current || request.body.base_revision !== current.revision) {
-            return { ok: false, status: 409, json: async () => ({ error: { code: 'STATE_CONFLICT', message: '测试冲突' } }) };
+            return { ok: false, status: 409, json: async () => ({ error: { code: 'STATE_CONFLICT', message: 'Test conflict' } }) };
           }
           serverMonths[key] = {
             schemaVersion: 2, month: key, revision: current.revision + 1,

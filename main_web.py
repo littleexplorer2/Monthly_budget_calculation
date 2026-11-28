@@ -1,4 +1,4 @@
-"""Web 启动兼容入口；实现位于 application 各模块。"""
+"""Compatibility entry point for the Web app. Implementation lives in application."""
 
 from application.api import app
 from application.startup import main

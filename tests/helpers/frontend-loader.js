@@ -11,7 +11,7 @@ function loadFrontend(context, webRoot = path.join(__dirname, '..', '..', 'web')
   for (const relativePath of scripts) {
     if (relativePath.startsWith('vendor/')) continue;
     const filename = path.resolve(webRoot, relativePath);
-    if (!filename.startsWith(path.resolve(webRoot) + path.sep)) throw new Error('脚本路径超出 web/：' + relativePath);
+    if (!filename.startsWith(path.resolve(webRoot) + path.sep)) throw new Error('Script path is outside web/: ' + relativePath);
     vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
   }
   return context.window.BudgetApp;

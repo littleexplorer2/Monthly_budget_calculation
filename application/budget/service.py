@@ -1,4 +1,4 @@
-"""月度及年度预算应用用例。"""
+"""Monthly and annual budget use cases."""
 
 from __future__ import annotations
 
@@ -18,13 +18,13 @@ def _expand_itinerary(entries: list[app_contracts.ItineraryEntryIn], year: int, 
                       include_travel: bool = False,
                       travel_locations: list[str] | None = None,
                       ) -> tuple[list[dict], list[str], int]:
-    """把「地点 + 日期区间列表」展开为逐日记录。
+    """Expand a list of date ranges per location into daily itinerary records.
 
-    校验：地点在注册表（默认 + 当月新建）中、日期合法、不跨月。
-    去重：同地点的重叠日期只保留一天；同一日属于不同地点则明确拒绝。
-    旅居过滤：include_travel=False 时排除全部旅居；否则仅保留 travel_locations
-    中选中地点（None 表示全部）。
-    返回 (逐日记录列表, 警告列表, 去重天数)。
+    Validate that locations are registered and dates are valid and within the budget month.
+    Count overlapping dates once for a location and reject dates assigned to multiple locations.
+    Exclude travel when include_travel is false. Otherwise use travel_locations to select
+    the locations to include. None includes all travel locations.
+    Return the daily records, warnings, and count of duplicate days.
     """
     month_start = dt.date(year, month, 1)
     month_end = dt.date(year, month + 1, 1) - dt.timedelta(days=1) if month < 12 else dt.date(year + 1, 1, 1) - dt.timedelta(days=1)
@@ -38,18 +38,18 @@ def _expand_itinerary(entries: list[app_contracts.ItineraryEntryIn], year: int, 
     for entry in entries:
         loc = entry.location
         if loc not in loc_registry:
-            raise ValueError(f"未知地点：{loc}（可先在页面「新建预算标准」中添加）")
-        # 行程类型由地点类别决定（定居 → 可变预算；旅居 → 旅游预算）
+            raise ValueError(f"Unknown location {loc}. Add it in the Add Budget Standard dialog.")
+        # A residence uses the variable budget. A travel location uses the travel budget.
         is_travel = loc_registry[loc]["type"] == "travel"
 
         for rng in entry.ranges:
             s = app_contracts.parse_ymd(rng.start, loc)
             e = app_contracts.parse_ymd(rng.end, loc)
             if s > e:
-                raise ValueError(f"地点 {loc} 的日期区间开始晚于结束：{rng.start} ~ {rng.end}")
+                raise ValueError(f"The date range for {loc} starts after it ends ({rng.start} to {rng.end})")
             if s < month_start or e > month_end:
                 raise ValueError(
-                    f"地点 {loc} 的日期区间 {rng.start} ~ {rng.end} 超出 {year}年{month}月，仅支持当月日期"
+                    f"The date range for {loc} ({rng.start} to {rng.end}) falls outside {year}-{month:02d}. Use dates within the budget month."
                 )
 
             day = s
@@ -58,7 +58,7 @@ def _expand_itinerary(entries: list[app_contracts.ItineraryEntryIn], year: int, 
                 owner = owners.get(day_key)
                 if owner is not None and owner != loc:
                     raise ValueError(
-                        f"日期 {day_key} 同时分配给了地点 {owner} 与 {loc}；同一天只能属于一个地点"
+                        f"{day_key} is assigned to both {owner} and {loc}. Assign each day to one location."
                     )
                 owners[day_key] = loc
                 key = (day_key, loc, is_travel)
@@ -69,39 +69,39 @@ def _expand_itinerary(entries: list[app_contracts.ItineraryEntryIn], year: int, 
                     expanded.append({"date": day.isoformat(), "location": loc, "is_travel": is_travel})
                 day += dt.timedelta(days=1)
 
-    # 旅居过滤（在去重之后执行，保证统计准确）
+    # Filter travel after deduplication so the warning counts unique days.
     if include_travel and travel_locations is not None:
         selected = {t for t in travel_locations if t in loc_registry and loc_registry[t]["type"] == "travel"}
         dropped = [e for e in expanded if e["is_travel"] and e["location"] not in selected]
         if dropped:
             warnings.append(
-                f"旅居选择仅包含 {len(selected)} 个地点，已排除 {len(dropped)} 天未选中的旅居行程"
+                f"Travel is limited to {len(selected)} selected locations. Excluded {len(dropped)} days at unselected locations."
             )
         expanded = [e for e in expanded if not (e["is_travel"] and e["location"] not in selected)]
     elif not include_travel:
         dropped = [e for e in expanded if e["is_travel"]]
         if dropped:
-            warnings.append(f"未勾选「包含旅居」，已排除 {len(dropped)} 天旅居行程及其单次费用")
+            warnings.append(f"Include travel is off. Excluded {len(dropped)} travel days and their one-time costs.")
         expanded = [e for e in expanded if not e["is_travel"]]
 
     if dup_count:
-        warnings.append(f"已自动合并 {dup_count} 天重复行程（同地点重叠日期只计一次）")
+        warnings.append(f"Combined {dup_count} duplicate itinerary days. Overlapping dates at the same location count once.")
     return expanded, warnings, dup_count
 
 
 
 def api_annual_budget(req: app_contracts.AnnualBudgetRequest):
-    """用各币种实际交易日 Close 年平均值计算全年预算。"""
+    """Calculate the annual budget using each currency's mean trading-day Close."""
     start, end = app_contracts.annual_bounds(req.year)
     amounts = budget_core.normalize_annual_amounts(req.amounts)
     unsupported = set(amounts) - set(app_metadata.CURRENCY_PRIORITY)
     if unsupported:
-        raise ValueError("全年预算只支持 CNY、HKD、USD：" + "、".join(sorted(unsupported)))
+        raise ValueError("The annual budget supports CNY, HKD, and USD. Unsupported currencies: " + ", ".join(sorted(unsupported)))
     curr_list = app_metadata.sort_currencies(amounts)
     needed = [currency for currency in curr_list if amounts[currency] > 0 or currency == "CNY"]
     rates, errors = app_rates.fetch_annual_close_rates(needed, start, end)
     if errors:
-        raise app_contracts.RateFetchError("；".join(f"{currency}: {error}" for currency, error in errors.items()))
+        raise app_contracts.RateFetchError(", ".join(f"{currency}: {error}" for currency, error in errors.items()))
 
     stats = rates_core.annual_rate_stats(rates, curr_list)
     averages = {currency: row["average"] for currency, row in stats.items()}
@@ -126,19 +126,19 @@ def api_annual_budget(req: app_contracts.AnnualBudgetRequest):
 
 
 def api_calculate(req: app_contracts.CalculateRequest):
-    """执行当月预算计算：标准解析 → 行程展开/旅居过滤 → 汇率 → 计算。"""
-    # 1) 解析本次计算的预算标准（含当月新建的自定义地点/币种），得到地点注册表
+    """Resolve standards, expand and filter the itinerary, fetch rates, and calculate the monthly budget."""
+    # Resolve the standards and register any custom locations or currencies for this month.
     resolved_standards = app_defaults.resolve_standards(req.standards_override)
     _, _, _, loc_registry, _ = resolved_standards
 
-    # 2) 行程展开 + 旅居过滤（include_travel / travel_locations）
+    # Expand the itinerary and apply the travel selection.
     expanded, warnings, dup_count = _expand_itinerary(
         req.itinerary, req.year, req.month, loc_registry,
         include_travel=req.include_travel,
         travel_locations=req.travel_locations,
     )
     if not expanded:
-        raise ValueError("行程为空（或旅居全部被排除），请至少保留一个日期区间")
+        raise ValueError("The itinerary is empty or all travel was excluded. Keep at least one date range.")
 
     budget_curr_list = required_currencies(expanded, req.region, resolved_standards)
 
@@ -147,8 +147,8 @@ def api_calculate(req: app_contracts.CalculateRequest):
     )
     if rate_source.get("fallback"):
         warnings.append(
-            f"{rate_source['requested_month']} 月首日暂无可用行情，"
-            f"已使用 {rate_source['source_month']} 月平均汇率计算"
+            f"No exchange rates were available on the first day of {rate_source['requested_month']}. "
+            f"This calculation uses the average rates for {rate_source['source_month']}."
         )
 
     result = budget_core.calculate_travel_budget(
@@ -164,13 +164,13 @@ def api_calculate(req: app_contracts.CalculateRequest):
 
 
 def api_calculate_stored_month(month: str, req: app_contracts.StoredMonthCalculateIn):
-    """以已落盘月份实体为唯一输入计算，并用同一 revision CAS 保存结果。"""
+    """Calculate from the saved month and save only if its revision still matches."""
     document = app_state.load_month(month)
     if document is None:
-        raise app_contracts.ResourceNotFoundError(f"月份 {month} 不存在，请先确认新增月份")
+        raise app_contracts.ResourceNotFoundError(f"Month {month} does not exist. Confirm the new month first.")
     if document["revision"] != req.base_revision:
         raise app_contracts.StateConflictError(
-            f"月份 {month} 已从修订 {req.base_revision} 更新为 {document['revision']}；请刷新后重算"
+            f"Month {month} changed from revision {req.base_revision} to {document['revision']}. Refresh the page and recalculate."
         )
 
     year, month_number = map(int, document["month"].split("-"))
@@ -180,7 +180,7 @@ def api_calculate_stored_month(month: str, req: app_contracts.StoredMonthCalcula
         if ranges
     ]
     if not entries:
-        raise ValueError("行程为空，请先在「行程安排」中添加行程")
+        raise ValueError("The itinerary is empty. Add dates in the Itinerary section first.")
 
     fixed = {
         "Mainland": {currency: 0.0 for currency in ("CNY", "HKD", "USD")},

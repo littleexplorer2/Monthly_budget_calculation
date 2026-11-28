@@ -54,7 +54,7 @@ function assetRates(year) {
 }
 
 function appState(year) {
-  // 布局夹具中的已保存结果与本次行情使用同一观测数量，避免正确的过期检测清空总额。
+  // Match the saved results to the observation counts so the totals are still current.
   const rateStats = annualRates(year).stats;
   const monthly = (month, total, region, includeTravel) => ({
     summary: {
@@ -82,9 +82,9 @@ function appState(year) {
     subscriptionsByMonth: {
       [`${year}-09`]: {
         items: [
-          { id: 'cny-monthly', name: '本地会员', currency: 'CNY', cycle: 'monthly', amount: 29, included: true, includeByDefault: true },
-          { id: 'hkd-yearly', name: '香港年费', currency: 'HKD', cycle: 'yearly', amount: 1200, included: true, includeByDefault: true },
-          { id: 'usd-monthly', name: '海外服务', currency: 'USD', cycle: 'monthly', amount: 10, included: true, includeByDefault: true },
+          { id: 'cny-monthly', name: 'Local membership', currency: 'CNY', cycle: 'monthly', amount: 29, included: true, includeByDefault: true },
+          { id: 'hkd-yearly', name: 'Hong Kong annual fee', currency: 'HKD', cycle: 'yearly', amount: 1200, included: true, includeByDefault: true },
+          { id: 'usd-monthly', name: 'Overseas service', currency: 'USD', cycle: 'monthly', amount: 10, included: true, includeByDefault: true },
         ],
       },
     },
@@ -108,9 +108,9 @@ function appState(year) {
         calculationBase: { CNY: 10000, HKD: 1000, USD: 1000 },
         rates: { CNY: 1, HKD: 999, USD: 999 },
         items: [
-          { id: 'cash-cny', kind: 'cash', location: '深圳', name: '活期', purpose: 'reserve', currency: 'CNY', amount: 1000 },
-          { id: 'term-usd', kind: 'term', location: '香港', name: '定期', purpose: 'other', currency: 'USD', amount: 1000 },
-          { id: 'invest-hkd', kind: 'investment', location: '香港', name: '投资', purpose: 'other', currency: 'HKD', amount: 1000 },
+          { id: 'cash-cny', kind: 'cash', location: '深圳', name: 'Cash deposit', purpose: 'reserve', currency: 'CNY', amount: 1000 },
+          { id: 'term-usd', kind: 'term', location: '香港', name: 'Time deposit', purpose: 'other', currency: 'USD', amount: 1000 },
+          { id: 'invest-hkd', kind: 'investment', location: '香港', name: 'Investment', purpose: 'other', currency: 'HKD', amount: 1000 },
         ],
       },
     },
@@ -189,7 +189,7 @@ async function connectCdp(webSocketUrl) {
   const socket = new WebSocket(webSocketUrl);
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', () => reject(new Error('CDP WebSocket 连接失败')), { once: true });
+    socket.addEventListener('error', () => reject(new Error('CDP WebSocket connection failed')), { once: true });
   });
   let nextId = 1;
   const pending = new Map();
@@ -210,7 +210,7 @@ async function connectCdp(webSocketUrl) {
   const evaluate = async (expression) => {
     const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (result.exceptionDetails) {
-      throw new Error(`页面执行失败: ${result.exceptionDetails.text || 'unknown'}`);
+      throw new Error(`Page execution failed: ${result.exceptionDetails.text || 'unknown'}`);
     }
     return result.result && result.result.value;
   };
@@ -228,7 +228,7 @@ async function waitForPage(evaluate, expression, message) {
   throw new Error(message);
 }
 
-test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢出', async (t) => {
+test('The light theme preserves desktop and 390px budget layouts without horizontal overflow', async (t) => {
   const mock = await startMockServer();
   let probe = null;
   let cdp = null;
@@ -236,7 +236,7 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     try {
       probe = await launchProbeBrowser({ url: mock.url, timeoutMs: 30000 });
     } catch (error) {
-      t.skip(`真实浏览器未启动：${error.message}`);
+      t.skip(`Browser did not launch: ${error.message}`);
       return;
     }
     cdp = await connectCdp(probe.target.webSocketDebuggerUrl);
@@ -248,7 +248,7 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     await waitForPage(
       cdp.evaluate,
       `document.readyState === 'complete' && document.querySelector('#tab-dashboard') && document.querySelector('#annual-budget-rows')`,
-      '应用页面未就绪',
+      'The app did not finish loading',
     );
     const shell = await cdp.evaluate(`(() => {
       const header = document.querySelector('.site-header');
@@ -276,20 +276,20 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
         header: rect(header), month: rect(month), context: rect(context), options: rect(options), subnav: rect(subnav), actions: rect(actions),
       };
     })()`);
-    assert.equal(shell.bodyBackground, 'rgb(244, 247, 250)', '页面应使用浅灰蓝背景');
-    assert.equal(shell.bodyColor, 'rgb(50, 76, 91)', '正文应使用蓝灰前景色');
-    assert.equal(shell.headerBackground, 'rgb(255, 255, 255)', '全局栏应使用白色表面');
-    assert.ok(shell.headerBackdrop === 'none' || shell.headerBackdrop === '', '浅色全局栏不应保留液态玻璃模糊');
-    assert.notEqual(shell.headerShadow, 'none', '全局栏应保留轻量层级阴影');
-    assert.equal(shell.sheetBackground, 'rgb(255, 255, 255)', '内容卡片应使用白色表面');
-    assert.equal(shell.primaryButtonBackground, 'rgb(0, 128, 95)', '主操作应使用可读的深绿色');
-    assert.equal(shell.primaryButtonColor, 'rgb(255, 255, 255)', '主操作应使用白色文字');
-    assert.equal(shell.headerPosition, 'sticky', '全局栏应固定在视口顶部');
+    assert.equal(shell.bodyBackground, 'rgb(244, 247, 250)', 'Use the light blue-gray page background');
+    assert.equal(shell.bodyColor, 'rgb(50, 76, 91)', 'Use the blue-gray body text color');
+    assert.equal(shell.headerBackground, 'rgb(255, 255, 255)', 'Use a white header surface');
+    assert.ok(shell.headerBackdrop === 'none' || shell.headerBackdrop === '', 'The light header should be solid');
+    assert.notEqual(shell.headerShadow, 'none', 'Keep a light shadow below the header');
+    assert.equal(shell.sheetBackground, 'rgb(255, 255, 255)', 'Use a white surface for content cards');
+    assert.equal(shell.primaryButtonBackground, 'rgb(0, 128, 95)', 'Primary actions should use dark green');
+    assert.equal(shell.primaryButtonColor, 'rgb(255, 255, 255)', 'Primary actions should use white text');
+    assert.equal(shell.headerPosition, 'sticky', 'Keep the header sticky at the top');
     assert.match(shell.headerRadius, /1[8-9]px|2[0-9]px/);
-    assert.ok(shell.header.left > 0 && shell.header.right < 1280, '全局栏应悬浮并与视口两侧留空');
-    assert.ok(shell.month.top >= shell.header.top && shell.month.bottom <= shell.header.bottom, '月份控件应位于全局栏内');
-    assert.ok(shell.options.right <= shell.subnav.left + 2, '预算选项应位于子分区左侧');
-    assert.ok(shell.subnav.right <= shell.actions.left + 2, '操作按钮应位于子分区右侧');
+    assert.ok(shell.header.left > 0 && shell.header.right < 1280, 'Leave space on both sides of the floating header');
+    assert.ok(shell.month.top >= shell.header.top && shell.month.bottom <= shell.header.bottom, 'Keep the month control inside the header');
+    assert.ok(shell.options.right <= shell.subnav.left + 2, 'Budget options should sit left of the tabs');
+    assert.ok(shell.subnav.right <= shell.actions.left + 2, 'Action buttons should sit right of the tabs');
 
     await cdp.evaluate(`document.querySelector('.section-nav-item[data-tab="subscriptions"]').click()`);
     await sleep(100);
@@ -322,25 +322,25 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       };
     })()`);
     assert.equal(subscriptions.cards.length, 3);
-    assert.equal(subscriptions.ledeCount, 0, '订阅管理标题下不应保留已指定删除的说明文字');
-    assert.deepEqual(subscriptions.toggleTexts, ['计入默认', '计入当月预算']);
-    assert.equal(subscriptions.togglesFit, true, '两个订阅勾选框文案必须完整显示');
+    assert.equal(subscriptions.ledeCount, 0, 'The subscription heading should have no introductory text');
+    assert.deepEqual(subscriptions.toggleTexts, ['Include by default', 'Include this month']);
+    assert.equal(subscriptions.togglesFit, true, 'Both subscription checkbox labels should fit');
     assert.equal(subscriptions.addButtons, 3);
     assert.equal(subscriptions.globalAddButton, false);
     assert.equal(subscriptions.currencySelectors, 0);
     assert.equal(subscriptions.regionPickers, 3);
-    assert.deepEqual(subscriptions.regionLabels, ['对内地预算使用', '对海外预算使用']);
+    assert.deepEqual(subscriptions.regionLabels, ['For Mainland China', 'For Overseas']);
     assert.ok(subscriptions.rowRadii.every((value) => value >= 8),
-      `订阅项目应显示为独立圆角卡片：${JSON.stringify(subscriptions.rowRadii)}`);
+      `Subscription entries should have separate rounded cards: ${JSON.stringify(subscriptions.rowRadii)}`);
     assert.ok(subscriptions.rowBorders.every((value) => value >= 1));
     assert.ok(subscriptions.listGaps.every((value) => value >= 6),
-      `订阅项目之间应保留可见间距：${JSON.stringify(subscriptions.listGaps)}`);
+      `Subscription cards should have a visible gap: ${JSON.stringify(subscriptions.listGaps)}`);
     assert.ok(subscriptions.cards.every((card) => Math.abs(card.top - subscriptions.cards[0].top) <= 2),
-      `桌面端 CNY / HKD / USD 订阅应并排：${JSON.stringify(subscriptions.cards)}`);
+      `On desktop, show CNY, HKD, and USD subscriptions side by side: ${JSON.stringify(subscriptions.cards)}`);
     assert.ok(subscriptions.cards[0].right < subscriptions.cards[1].left
       && subscriptions.cards[1].right < subscriptions.cards[2].left);
     assert.notEqual(subscriptions.optionColor, subscriptions.optionBackground,
-      '下拉选项前景色与背景色必须可区分');
+      'Dropdown choices should have distinct text and background colors');
     assert.ok(subscriptions.horizontalOverflow <= 1);
 
     await cdp.evaluate(`document.querySelector('.section-nav-item[data-tab="standards"]').click()`);
@@ -371,9 +371,9 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
         ledeCount: document.querySelectorAll('#tab-itinerary > .view-head .lede').length,
       };
     })()`);
-    assert.equal(calendar.ledeCount, 0, '行程安排标题下不应保留已指定删除的说明文字');
+    assert.equal(calendar.ledeCount, 0, 'The itinerary heading should have no introductory text');
     assert.ok(Math.abs(calendar.cellRatio - 1.2) <= 0.03,
-      `日历日期格应恢复原有 1.2 宽高比例：${JSON.stringify(calendar)}`);
+      `Calendar day cells should keep their 1.2 aspect ratio: ${JSON.stringify(calendar)}`);
 
     await cdp.call('Emulation.setDeviceMetricsOverride', {
       width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
@@ -382,8 +382,8 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     await waitForPage(
       cdp.evaluate,
       `document.querySelectorAll('#annual-budget-rows tr').length === 3
-        && document.querySelector('#annual-budget-status').textContent !== '正在获取汇率…'`,
-      '全年页数据未渲染',
+        && document.querySelector('#annual-budget-status').textContent !== 'Fetching rates…'`,
+      'The annual data did not render',
     );
 
     const dashboardNavigation = await cdp.evaluate(`(() => {
@@ -399,10 +399,10 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       };
     })()`);
     assert.ok(Math.abs(dashboardNavigation.barCenter - dashboardNavigation.navCenter) <= 2,
-      '统计面板子分区导航应位于上下文栏中间');
+      'Center the dashboard tabs in the contextual header');
     assert.deepEqual(dashboardNavigation.order, ['analysis', 'assets'],
-      '数据面板只保留年度总览与资产管理');
-    assert.equal(dashboardNavigation.headingPresent, false, '数据面板通用页头应按批注删除');
+      'The dashboard should contain annual overview and asset tabs only');
+    assert.equal(dashboardNavigation.headingPresent, false, 'The dashboard should have no generic heading');
 
     const desktop = await cdp.evaluate(`(() => {
       const annual = document.querySelector('.annual-budget-card').getBoundingClientRect();
@@ -423,14 +423,14 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       };
     })()`);
     assert.equal(desktop.innerWidth, 1280);
-    assert.ok(Math.abs(desktop.annual.top - desktop.monthly.top) <= 2, '桌面端两张主卡应顶部对齐');
-    assert.ok(desktop.annual.right < desktop.monthly.left, '桌面端全年预算与月度比较应左右并排');
+    assert.ok(Math.abs(desktop.annual.top - desktop.monthly.top) <= 2, 'On desktop, align the two main cards at the top');
+    assert.ok(desktop.annual.right < desktop.monthly.left, 'On desktop, show the annual budget and month comparisons side by side');
     assert.ok(desktop.annual.width >= 360 && desktop.monthly.width > desktop.annual.width);
-    assert.equal(desktop.inputVisible, true, '桌面端金额输入应可见');
-    assert.equal(desktop.totalVisible, true, '桌面端全年总额应可见');
+    assert.equal(desktop.inputVisible, true, 'The amount input should be visible on desktop');
+    assert.equal(desktop.totalVisible, true, 'The annual total should be visible on desktop');
     assert.match(desktop.totalText, /4,561\.73/);
-    assert.ok(desktop.htmlScrollWidth <= desktop.innerWidth + 1, '桌面端页面不得水平溢出');
-    assert.ok(desktop.bodyScrollWidth <= desktop.innerWidth + 1, '桌面端 body 不得水平溢出');
+    assert.ok(desktop.htmlScrollWidth <= desktop.innerWidth + 1, 'The desktop page should fit horizontally');
+    assert.ok(desktop.bodyScrollWidth <= desktop.innerWidth + 1, 'The desktop body should fit horizontally');
 
     await cdp.call('Emulation.setDeviceMetricsOverride', {
       width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
@@ -463,7 +463,7 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     })()`);
     assert.equal(mobile.clientWidth, 390);
     assert.equal(mobile.innerWidth, 390);
-    assert.ok(mobile.monthly.top >= mobile.annual.bottom + 10, '窄屏两张主卡应纵向单列排列');
+    assert.ok(mobile.monthly.top >= mobile.annual.bottom + 10, 'The two main cards should stack on narrow screens');
     assert.equal(mobile.annualInside, true);
     assert.equal(mobile.monthlyInside, true);
     assert.equal(mobile.periodControlsInside, true);
@@ -475,13 +475,13 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       picker.querySelector('summary').click();
       return inside;
     })()`);
-    assert.equal(menu, true, '结束月份菜单打开后仍应位于 390px 视口内');
-    assert.ok(mobile.wrapper.scrollWidth > mobile.wrapper.clientWidth, '窄屏年度表格应在容器内产生水平滚动');
+    assert.equal(menu, true, 'Keep the open end-month menu within the 390px viewport');
+    assert.ok(mobile.wrapper.scrollWidth > mobile.wrapper.clientWidth, 'The annual table should scroll horizontally inside its container on narrow screens');
     assert.match(mobile.wrapper.overflowX, /auto|scroll/);
     assert.ok(mobile.wrapper.left >= -1 && mobile.wrapper.right <= mobile.clientWidth + 1,
-      '表格滚动容器自身不得超出视口');
-    assert.ok(mobile.htmlScrollWidth <= mobile.clientWidth + 1, '窄屏页面不得水平溢出');
-    assert.ok(mobile.bodyScrollWidth <= mobile.clientWidth + 1, '窄屏 body 不得水平溢出');
+      'The table scroll container should fit within the viewport');
+    assert.ok(mobile.htmlScrollWidth <= mobile.clientWidth + 1, 'The narrow page should fit horizontally');
+    assert.ok(mobile.bodyScrollWidth <= mobile.clientWidth + 1, 'The narrow body should fit horizontally');
 
     for (const tab of ['subscriptions', 'standards', 'itinerary', 'result']) {
       await cdp.evaluate(`document.querySelector('.section-nav-item[data-tab="${tab}"]').click()`);
@@ -492,11 +492,11 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
         htmlScrollWidth: document.documentElement.scrollWidth,
         bodyScrollWidth: document.body.scrollWidth,
       }))()`);
-      assert.equal(page.clientWidth, 390, `${tab} 页设备视口宽度应保持 390px`);
+      assert.equal(page.clientWidth, 390, `${tab} should keep the 390px viewport width`);
       assert.ok(page.htmlScrollWidth <= page.clientWidth + 1,
-        `${tab} 页不得产生页面级水平溢出：${JSON.stringify(page)}`);
+        `The ${tab} page should fit horizontally: ${JSON.stringify(page)}`);
       assert.ok(page.bodyScrollWidth <= page.clientWidth + 1,
-        `${tab} 页 body 不得产生水平溢出：${JSON.stringify(page)}`);
+        `The ${tab} page body should fit horizontally: ${JSON.stringify(page)}`);
     }
 
     await cdp.call('Emulation.setDeviceMetricsOverride', {
@@ -575,28 +575,28 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     assert.equal(assets.baseProgress, '50.33%');
     assert.match(assets.baseTotal, /18,120\.00/);
     assert.ok(assets.rateCardWidths.every((width) => width <= 130),
-      `右侧只读汇率卡应保持紧凑：${JSON.stringify(assets.rateCardWidths)}`);
+      `The read-only exchange rate cards should stay compact: ${JSON.stringify(assets.rateCardWidths)}`);
     assert.deepEqual(assets.allocationCurrencies, ['CNY', 'HKD', 'USD']);
     assert.deepEqual(assets.allocationLegends, ['CNY', 'HKD', 'USD']);
     assert.ok(Math.abs(assets.allocationWidths.reduce((sum, value) => sum + value, 0) - 100) <= 0.01,
-      `三种货币应共用一个总长为 100% 的堆叠进度条：${JSON.stringify(assets.allocationWidths)}`);
+      `The three currencies should share one stacked bar totaling 100%: ${JSON.stringify(assets.allocationWidths)}`);
     assert.equal(assets.rateInputs, 0);
     assert.deepEqual(assets.rateOutputs, ['0.920000', '7.200000']);
     assert.match(assets.currentTotal, /9,120\.00/);
     assert.equal(assets.depositRate, '89.91%');
     assert.ok(assets.kpiCards[0].right < assets.kpiCards[1].left,
-      `两张组合指标卡应并排：${JSON.stringify(assets.kpiCards)}`);
+      `Show the two portfolio metric cards side by side: ${JSON.stringify(assets.kpiCards)}`);
     assert.ok(assets.kpiValueGaps.flat().every((value) => value >= 6 && value <= 20),
-      `指标值之间应使用紧凑间距：${JSON.stringify(assets.kpiValueGaps)}`);
+      `Keep spacing compact between metric values: ${JSON.stringify(assets.kpiValueGaps)}`);
     assert.ok(assets.kpiAreaRight - assets.kpiCards[1].right >= 120,
-      `指标卡右侧应保留整行空白，不应在卡片内部制造占位：${JSON.stringify(assets.kpiCards)}`);
+      `Keep the empty space to the right of the metric cards outside them: ${JSON.stringify(assets.kpiCards)}`);
     assert.equal(assets.addButtons, 3);
     assert.equal(assets.sections.length, 3);
     assert.ok(assets.assetRowRadii.every((value) => value >= 8),
-      `资产条目应显示为独立圆角卡片：${JSON.stringify(assets.assetRowRadii)}`);
+      `Asset entries should have separate rounded cards: ${JSON.stringify(assets.assetRowRadii)}`);
     assert.ok(assets.assetRowBorders.every((value) => value >= 1));
     assert.ok(assets.assetListGaps.every((value) => value >= 6),
-      `资产条目之间应保留可见间距：${JSON.stringify(assets.assetListGaps)}`);
+      `Asset cards should have a visible gap: ${JSON.stringify(assets.assetListGaps)}`);
     assert.equal(assets.removedAssetControls, 0);
     assert.ok(assets.assetRows.every((row) => (
       JSON.stringify(row.fields) === JSON.stringify(['name', 'amount', 'currency'])
@@ -604,15 +604,15 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       && Math.abs(row.amount.top - row.currency.top) <= 2
       && row.amount.right < row.currency.left
       && row.amount.width < row.currency.width
-    )), `资产卡片应只有两行三字段，且金额在较宽币种左侧：${JSON.stringify(assets.assetRows)}`);
+    )), `Asset cards should show three fields in two rows, with Amount on the left and a wider Currency field on the right: ${JSON.stringify(assets.assetRows)}`);
     assert.ok(assets.sections.every((section) => Math.abs(section.top - assets.sections[0].top) <= 2),
-      `桌面端三个资产板块应等高起排：${JSON.stringify(assets.sections)}`);
+      `Align the tops of the three asset sections on desktop: ${JSON.stringify(assets.sections)}`);
     assert.ok(assets.sections[0].right < assets.sections[1].left && assets.sections[1].right < assets.sections[2].left,
-      `桌面端三个资产板块应按活期、定期、投资横向分栏：${JSON.stringify(assets.sections)}`);
+      `On desktop, use separate columns for cash deposits, time deposits, and investments: ${JSON.stringify(assets.sections)}`);
     assert.ok(assets.htmlScrollWidth <= assets.clientWidth + 1,
-      `资产管理页不得产生页面级水平溢出：${JSON.stringify(assets)}`);
+      `The assets page should fit horizontally: ${JSON.stringify(assets)}`);
     assert.ok(assets.bodyScrollWidth <= assets.clientWidth + 1,
-      `资产管理页 body 不得产生水平溢出：${JSON.stringify(assets)}`);
+      `The assets page body should fit horizontally: ${JSON.stringify(assets)}`);
 
     await cdp.call('Emulation.setDeviceMetricsOverride', {
       width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
@@ -638,11 +638,11 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       && Math.abs(row.amount.top - row.currency.top) <= 2
       && row.amount.right < row.currency.left
       && row.amount.width < row.currency.width
-    )), `窄屏资产卡片仍应保持项目一行、金额与币种一行：${JSON.stringify(mobileAssets.rows)}`);
+    )), `Narrow asset cards should keep Item on one row and Amount and Currency together below: ${JSON.stringify(mobileAssets.rows)}`);
     assert.ok(mobileAssets.htmlScrollWidth <= mobileAssets.clientWidth + 1,
-      `窄屏资产管理页不得产生页面级水平溢出：${JSON.stringify(mobileAssets)}`);
+      `The narrow assets page should fit horizontally: ${JSON.stringify(mobileAssets)}`);
     assert.ok(mobileAssets.bodyScrollWidth <= mobileAssets.clientWidth + 1,
-      `窄屏资产管理页 body 不得产生水平溢出：${JSON.stringify(mobileAssets)}`);
+      `The narrow assets page body should fit horizontally: ${JSON.stringify(mobileAssets)}`);
 
     await cdp.call('Emulation.setDeviceMetricsOverride', {
       width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
@@ -654,15 +654,15 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
       const header = document.querySelector('.site-header');
       return { top: header.getBoundingClientRect().top, position: getComputedStyle(header).position, scrollY: window.scrollY };
     })()`);
-    assert.ok(stickyHeader.scrollY > 0, `资产页应有足够内容验证粘性导航：${JSON.stringify(stickyHeader)}`);
+    assert.ok(stickyHeader.scrollY > 0, `The assets page should scroll far enough to verify sticky navigation: ${JSON.stringify(stickyHeader)}`);
     assert.equal(stickyHeader.position, 'sticky');
     assert.ok(Math.abs(stickyHeader.top - 12) <= 1,
-      `滚动后全局栏仍应悬浮固定在顶部：${JSON.stringify(stickyHeader)}`);
+      `Keep the header at the top while scrolling: ${JSON.stringify(stickyHeader)}`);
   } catch (error) {
-    // 受限 Windows 沙箱有时能短暂建立 CDP，随后由系统终止 renderer；
-    // 这与页面断言失败不同，按环境限制记录为 skip，且不尝试放宽沙箱。
-    if (/Target crashed|target closed|WebSocket.*连接失败/i.test(String(error && error.message))) {
-      t.skip(`真实浏览器渲染进程不可用：${error.message}`);
+    // Restricted Windows environments can terminate the renderer after briefly connecting to CDP.
+    // Skip for an unavailable renderer. Layout assertion failures still fail the test.
+    if (/Target crashed|target closed|WebSocket.*connection failed/i.test(String(error && error.message))) {
+      t.skip(`Browser renderer unavailable: ${error.message}`);
       return;
     }
     throw error;

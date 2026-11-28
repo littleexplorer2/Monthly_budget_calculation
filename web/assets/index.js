@@ -1,5 +1,5 @@
-/* 资产管理：最近一年平均汇率、持仓编辑与结构化汇总。
- * 汇率只通过应用层 HTTP 接口取得；前端不直接访问行情提供方。
+/* Assets, trailing one-year average exchange rates, and portfolio totals.
+ * The frontend fetches exchange rates through the application API.
  */
 (function register(registry) {
   'use strict';
@@ -8,8 +8,8 @@
     create({ feedback: feedbackModule, http: apiModule, persistence: persistenceModule, shared: sharedModule, state: stateModule }, service = {}) {
       const { state } = stateModule;
       let fallbackId = 0;
-      const KIND_LABELS = Object.freeze({ cash: '活期存款', term: '定期存款', investment: '投资' });
-      const PURPOSE_LABELS = Object.freeze({ spending: '消费', reserve: '储备', other: '其它' });
+      const KIND_LABELS = Object.freeze({ cash: 'cash deposits', term: 'time deposits', investment: 'investments' });
+      const PURPOSE_LABELS = Object.freeze({ spending: 'Spending', reserve: 'Reserve', other: 'Other' });
       const ASSET_RATE_CURRENCIES = Object.freeze(['HKD', 'USD']);
       const rateState = {
         status: 'idle',
@@ -131,17 +131,17 @@
       }
 
       function cny(value, approximate = false) {
-        return `${approximate ? '约 ' : ''}¥ ${sharedModule.fmtMoney(value)}`;
+        return `${approximate ? '≈ ' : ''}¥ ${sharedModule.fmtMoney(value)}`;
       }
 
       function itemHtml(item) {
         return `<div class="asset-row" data-asset-id="${sharedModule.esc(item.id)}">
-          <label class="field-stack asset-project"><span>项目</span><input type="text" maxlength="120" data-asset-field="name" value="${sharedModule.esc(item.name)}" aria-label="资产项目"></label>
-          <label class="field-stack asset-amount"><span>金额</span><input type="number" min="0" step="0.01" data-asset-field="amount" value="${sharedModule.esc(item.amount)}"></label>
-          <label class="field-stack asset-currency"><span>币种</span><select data-asset-field="currency" aria-label="资产币种">
+          <label class="field-stack asset-project"><span>Item</span><input type="text" maxlength="120" data-asset-field="name" value="${sharedModule.esc(item.name)}" aria-label="Asset name"></label>
+          <label class="field-stack asset-amount"><span>Amount</span><input type="number" min="0" step="0.01" data-asset-field="amount" value="${sharedModule.esc(item.amount)}"></label>
+          <label class="field-stack asset-currency"><span>Currency</span><select data-asset-field="currency" aria-label="Asset currency">
             ${sharedModule.EXTRA_CURRENCIES.map((currency) => service.option(currency, currency, item.currency === currency)).join('')}
           </select></label>
-          <button type="button" class="icon-delete" data-action="delete-asset" title="删除资产条目" aria-label="删除资产条目">✕</button>
+          <button type="button" class="icon-delete" data-action="delete-asset" title="Delete asset" aria-label="Delete asset">✕</button>
         </div>`;
       }
 
@@ -151,7 +151,7 @@
         const items = input.items.filter((item) => item.kind === kind);
         holder.innerHTML = items.length
           ? items.map(service.itemHtml).join('')
-          : `<div class="asset-empty">暂无${sharedModule.esc(KIND_LABELS[kind])}条目</div>`;
+          : `<div class="asset-empty">No ${sharedModule.esc(KIND_LABELS[kind])}</div>`;
         const total = kind === 'cash' ? summary.cash : input.items
           .filter((item) => item.kind === kind)
           .reduce((sum, item) => {
@@ -160,7 +160,7 @@
           }, 0);
         const summaryNode = sharedModule.$(`#asset-${kind}-summary`);
         if (summaryNode) {
-          summaryNode.textContent = `${service.cny(total, true)} · ${summary.complete ? service.percent(total, summary.total) : '占比待补汇率'}`;
+          summaryNode.textContent = `${service.cny(total, true)} · ${summary.complete ? service.percent(total, summary.total) : 'Share unavailable'}`;
         }
       }
 
@@ -173,29 +173,29 @@
           if (output) {
             output.textContent = Number.isFinite(value) && value > 0
               ? value.toFixed(6)
-              : rateState.status === 'loading' ? '获取中…' : '不可用';
+              : rateState.status === 'loading' ? 'Loading…' : 'Unavailable';
           }
           if (note) {
             const error = rateState.payload && rateState.payload.errors && rateState.payload.errors[currency];
             note.textContent = stat
-              ? `${stat.observation_count} 个交易日 · 截至 ${stat.last_date}`
-              : error ? '该币种获取失败' : '最近 365 天均值';
+              ? `${stat.observation_count} trading ${stat.observation_count === 1 ? 'day' : 'days'} · Through ${stat.last_date}`
+              : error ? 'Rate unavailable' : '365-day average';
           }
         }
         const source = sharedModule.$('#asset-rate-source-note');
         if (source) {
           if (rateState.status === 'loading' || rateState.status === 'idle') {
-            source.textContent = 'CNY 汇率固定为 1；正在获取最近 365 天实际交易日 Close 均值。';
+            source.textContent = 'CNY is fixed at 1. Loading the average of trading-day closes over the last 365 days.';
           } else if (rateState.payload) {
-            const observed = rateState.payload.observed_through || '暂无共同观测日';
+            const observed = rateState.payload.observed_through || 'unavailable';
             const observations = ASSET_RATE_CURRENCIES.map((currency) => {
               const stat = rateState.payload.stats && rateState.payload.stats[currency];
-              return stat ? `${currency} ${stat.observation_count} 个交易日` : `${currency} 无可用交易日`;
-            }).join('，');
-            source.textContent = `${rateState.payload.start_date} 至 ${rateState.payload.requested_through}；`
-              + `实际交易日 Close（${observations}），保守观测截至 ${observed}。获取失败的币种不会使用旧手填值替代。`;
+              return stat ? `${currency}: ${stat.observation_count}` : `${currency}: no trading days`;
+            }).join(', ');
+            source.textContent = `${rateState.payload.start_date} to ${rateState.payload.requested_through}. `
+              + `Close observations by currency (${observations}). Common cutoff: ${observed}. Historical manual rates are excluded.`;
           } else {
-            source.textContent = `最近一年汇率获取失败：${rateState.error || '未知错误'}。外币资产暂不计入完整总额。`;
+            source.textContent = `Could not load the 365-day average rates. ${rateState.error || 'Unknown error'}. The total excludes foreign-currency assets.`;
           }
         }
         const refresh = sharedModule.$('#btn-refresh-asset-rates');
@@ -231,7 +231,7 @@
             rateState.rates = { CNY: 1, HKD: null, USD: null };
             rateState.error = error && error.message ? error.message : String(error);
             service.render();
-            if (refresh) feedbackModule.toast(`资产汇率更新失败：${rateState.error}`, 'error');
+            if (refresh) feedbackModule.toast(`Asset rate update failed. ${rateState.error}`, 'error');
             return null;
           })
           .finally(() => { rateState.promise = null; });
@@ -251,37 +251,37 @@
           baseTotal.textContent = summary.baseComplete
             ? service.cny(summary.baseTotal, true)
             : summary.baseMissingRates.size
-              ? `待补 ${Array.from(summary.baseMissingRates).join('、')} 汇率`
-              : '待补计算基数';
+              ? `Missing ${Array.from(summary.baseMissingRates).join(', ')} rates`
+              : 'Set baseline';
         }
         const total = sharedModule.$('#asset-current-total');
         if (total) total.textContent = service.cny(summary.total, true);
         const totalNote = sharedModule.$('#asset-total-note');
         if (totalNote) {
           totalNote.textContent = summary.complete
-            ? `${input.items.length} 个资产条目已纳入换算`
-            : `尚缺 ${Array.from(summary.missingRates).join('、')} 最近一年均值，当前仅为已知部分`;
+            ? `Converted ${input.items.length} ${input.items.length === 1 ? 'asset' : 'assets'}`
+            : `Partial total. Missing 365-day averages for ${Array.from(summary.missingRates).join(', ')}.`;
         }
         const completion = sharedModule.$('#asset-base-progress');
         const completionNote = sharedModule.$('#asset-base-note');
         if (completion) {
           completion.textContent = summary.complete && summary.baseComplete
             ? service.percent(summary.total, summary.baseTotal)
-            : summary.baseMissingRates.size || !summary.complete ? '待补汇率' : '待补基数';
+            : summary.baseMissingRates.size || !summary.complete ? 'Missing rates' : 'Set baseline';
         }
         if (completionNote) {
           completionNote.textContent = summary.baseComplete
-            ? `当前总额 ÷ ${service.cny(summary.baseTotal, true)}`
+            ? `Current total ÷ ${service.cny(summary.baseTotal, true)}`
             : summary.baseMissingRates.size
-              ? `基数尚缺 ${Array.from(summary.baseMissingRates).join('、')} 汇率`
-              : '请填写至少一种计算基数';
+              ? `The baseline needs ${Array.from(summary.baseMissingRates).join(', ')} rates.`
+              : 'Enter a baseline amount in at least one currency.';
         }
         const cashRate = sharedModule.$('#asset-cash-rate');
-        if (cashRate) cashRate.textContent = summary.complete ? service.percent(summary.cash, summary.total) : '待补汇率';
+        if (cashRate) cashRate.textContent = summary.complete ? service.percent(summary.cash, summary.total) : 'Missing rates';
         const investmentRate = sharedModule.$('#asset-investment-rate');
-        if (investmentRate) investmentRate.textContent = summary.complete ? service.percent(summary.investment, summary.total) : '待补汇率';
+        if (investmentRate) investmentRate.textContent = summary.complete ? service.percent(summary.investment, summary.total) : 'Missing rates';
         const depositRate = sharedModule.$('#asset-deposit-rate');
-        if (depositRate) depositRate.textContent = summary.complete ? service.percent(summary.deposit, summary.total) : '待补汇率';
+        if (depositRate) depositRate.textContent = summary.complete ? service.percent(summary.deposit, summary.total) : 'Missing rates';
 
         const allocation = sharedModule.$('#asset-currency-allocation');
         if (allocation) {
@@ -296,11 +296,11 @@
               <span>${currency}</span>
             </div>`
           )).join('');
-          const stackLabel = entries.map(({ currency, share }) => `${currency} ${share}`).join('，');
+          const stackLabel = entries.map(({ currency, share }) => `${currency} ${share}`).join(', ');
           const emptyLabel = summary.complete && summary.total <= 0
-            ? '<span class="allocation-empty-label">CNY | HKD | USD · 暂无资产数据</span>'
+            ? '<span class="allocation-empty-label">CNY | HKD | USD · No assets yet</span>'
             : !summary.complete
-              ? '<span class="allocation-empty-label">CNY | HKD | USD · 汇率数据不完整</span>'
+              ? '<span class="allocation-empty-label">CNY | HKD | USD · Missing exchange rates</span>'
               : '';
           const legend = entries.map(({ currency, value, share }) => (
             `<div class="allocation-legend-item" data-allocation-legend="${currency}">
@@ -309,7 +309,7 @@
               <small>${service.cny(value, true)}</small>
             </div>`
           )).join('');
-          allocation.innerHTML = `<div class="allocation-stack" role="img" aria-label="币种占比：${stackLabel}">
+          allocation.innerHTML = `<div class="allocation-stack" role="img" aria-label="Share by currency: ${stackLabel}">
             ${segments}${emptyLabel}
           </div><div class="allocation-legend">${legend}</div>`;
         }
@@ -327,10 +327,10 @@
         if (!Object.prototype.hasOwnProperty.call(KIND_LABELS, kind)) return false;
         const input = service.portfolio(true);
         const defaults = kind === 'cash'
-          ? { location: '深圳', name: '消费账户', purpose: 'spending' }
+          ? { location: '深圳', name: 'Spending account', purpose: 'spending' }
           : kind === 'term'
-            ? { location: '香港', name: '定期存款', purpose: 'other' }
-            : { location: '投资账户', name: '投资项目', purpose: 'other' };
+            ? { location: '香港', name: 'Time deposit', purpose: 'other' }
+            : { location: '投资账户', name: 'Investment', purpose: 'other' };
         const item = {
           id: service.createId(), kind, ...defaults, currency: 'CNY', amount: 0,
         };
@@ -345,9 +345,9 @@
         const input = service.portfolio(true);
         const index = input.items.findIndex((item) => item.id === id);
         if (index < 0) return false;
-        if (!window.confirm(`删除资产条目“${input.items[index].name}”？`)) return false;
+        if (!window.confirm(`Delete “${input.items[index].name}”?`)) return false;
         input.items.splice(index, 1);
-        service.persistAndRender('已删除资产条目');
+        service.persistAndRender('Asset deleted.');
         return true;
       }
 

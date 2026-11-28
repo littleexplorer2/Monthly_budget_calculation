@@ -1,4 +1,4 @@
-"""通用存储模块的公共接口。"""
+"""Public interface for general-purpose storage."""
 
 from .files import atomic_write_text, read_json_file
 

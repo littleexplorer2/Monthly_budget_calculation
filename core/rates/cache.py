@@ -1,4 +1,4 @@
-"""按币种、时间范围和行情种类隔离的线程安全进程缓存。"""
+"""Thread-safe process cache keyed by currency, date range, and rate kind."""
 
 import datetime
 import threading
@@ -6,12 +6,12 @@ import time
 
 from .provider import get_historical_close_rates, get_historical_rates
 
-_RATES_CACHE: dict = {}              # 月度 key 另含行情截止日
+_RATES_CACHE: dict = {}              # Monthly keys also include the rate cutoff date.
 _RATES_CACHE_LOCK = threading.Lock()
 _RATES_READY = threading.Condition(_RATES_CACHE_LOCK)
-_RATES_CACHE_KEY_LOCKS: dict = {}    # key -> threading.Lock，防止同一 key 并发重复下载
-_RATES_CACHE_REFRESHING: dict = {}   # key -> 强制刷新请求数；普通读取需等待
-RATES_CACHE_DEFAULT_TTL = 60 * 60    # 默认缓存 1 小时
+_RATES_CACHE_KEY_LOCKS: dict = {}    # Per-key locks prevent duplicate concurrent downloads.
+_RATES_CACHE_REFRESHING: dict = {}   # Regular reads wait for forced refreshes counted per key.
+RATES_CACHE_DEFAULT_TTL = 60 * 60    # One-hour default cache lifetime.
 
 
 def _rates_cache_key(currency, start_date, end_date, rate_kind="monthly", *, as_of=None):
@@ -28,7 +28,7 @@ def _get_rates_key_lock(key):
 
 
 def _cached_rate_is_fresh(cached, end_date, rate_kind, ttl, now=None):
-    """校验进程内缓存 TTL；当前月缓存还必须是今天抓取的。"""
+    """Check the cache lifetime and require same-day data for the current month."""
     if not isinstance(cached, tuple) or len(cached) != 2:
         return False
     timestamp = cached[0]
@@ -55,15 +55,15 @@ def _cached_rate_is_fresh(cached, end_date, rate_kind, ttl, now=None):
 def _get_historical_rates_cached(currencies, start_date, end_date, *, fetcher, rate_kind,
                                  ttl=RATES_CACHE_DEFAULT_TTL, force=False,
                                  fetcher_kwargs=None):
-    """共享的进程内汇率缓存，按 rate_kind 隔离月度派生值与年度 Close。"""
+    """Share the process cache while keeping monthly rates and trading-day Close separate."""
     currencies = tuple(dict.fromkeys(currencies))
     result = {}
     to_fetch = []
     as_of = (fetcher_kwargs or {}).get("as_of")
     force_keys = [_rates_cache_key(curr, start_date, end_date, rate_kind, as_of=as_of) for curr in currencies]
     if force:
-        # 强制刷新期间让普通请求等待，但在新数据成功前保留最后一个有效值。
-        # 刷新调用本身失败会明确报错；之后的普通读取仍可使用未过期旧值。
+        # Regular requests wait during a forced refresh. Keep the last valid value
+        # so later regular requests can use it until it expires if the refresh fails.
         with _RATES_CACHE_LOCK:
             for key in force_keys:
                 _RATES_CACHE_REFRESHING[key] = _RATES_CACHE_REFRESHING.get(key, 0) + 1
@@ -108,11 +108,11 @@ def _get_historical_rates_cached(currencies, start_date, end_date, *, fetcher, r
 
 def get_historical_rates_cached(currencies, start_date, end_date, *, as_of,
                                 ttl=RATES_CACHE_DEFAULT_TTL, force=False):
-    """带进程内缓存的月度汇率获取（供 Web 接口复用）。
+    """Fetch monthly exchange rates with process caching for the Web API.
 
-    返回 {currency: pd.Series}。线程安全：同一 (币种, 起止) 并发只下载一次，
-    缓存未过期时直接命中，不重复请求 Yahoo Finance。
-    force=True 时跳过读缓存，强制重新下载并覆盖进程内缓存。
+    Return a mapping of currency codes to pandas Series. Concurrent requests for
+    the same currency and date range share a download and reuse fresh data.
+    force=True bypasses cached reads and refreshes the process cache.
     """
     return _get_historical_rates_cached(
         currencies, start_date, end_date,
@@ -123,7 +123,7 @@ def get_historical_rates_cached(currencies, start_date, end_date, *, as_of,
 
 def get_historical_close_rates_cached(currencies, start_date, end_date,
                                       ttl=RATES_CACHE_DEFAULT_TTL, force=False):
-    """带独立进程内缓存的实际交易日 Close 序列。"""
+    """Return trading-day Close with a separate process cache."""
     return _get_historical_rates_cached(
         currencies, start_date, end_date,
         fetcher=get_historical_close_rates, rate_kind="daily_close", ttl=ttl, force=force,
@@ -131,10 +131,10 @@ def get_historical_close_rates_cached(currencies, start_date, end_date,
 
 
 def get_rates_from_cache(currencies, start_date, end_date, ttl=RATES_CACHE_DEFAULT_TTL, *, as_of=None):
-    """仅从进程内缓存取汇率，不触发任何下载。
+    """Read exchange rates from the process cache.
 
-    供上层（Web 端磁盘缓存层）先查内存缓存、再查磁盘缓存、最后才下载。
-    返回 {currency: pd.Series}，可能为空 dict。
+    The Web layer checks this cache first, then the disk cache, then downloads.
+    Return a possibly empty mapping of currency codes to pandas Series.
     """
     result = {}
     for curr in currencies:
@@ -148,7 +148,7 @@ def get_rates_from_cache(currencies, start_date, end_date, ttl=RATES_CACHE_DEFAU
 
 
 def purge_rates_cache(start_date, end_date, rate_kind=None):
-    """清除指定日期范围的进程内汇率缓存；可限定行情种类。"""
+    """Clear process cache entries for a date range, optionally filtered by rate kind."""
     start_str, end_str = str(start_date), str(end_date)
     with _RATES_CACHE_LOCK:
         stale = [

@@ -1,4 +1,4 @@
-"""HTTP 边界、错误映射和静态服务装配。"""
+"""HTTP routing, error mapping, and static file serving."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ async def _lifespan(application):
         app_state.create_backup(reason="server-process-stopped")
 
 
-app = FastAPI(lifespan=_lifespan, title="多币种旅行预算计算器", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(lifespan=_lifespan, title="Monthly Budget", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=[f"[{host}]" if ":" in host else host for host in app_config.LOOPBACK_HOSTS],
@@ -42,7 +42,7 @@ app.add_middleware(
 
 
 def _same_local_origin(origin: str, request) -> bool:
-    """浏览器写请求只能来自当前回环地址与端口；无 Origin 的本机脚本仍可用。"""
+    """Allow browser writes from the same loopback host and port, and local scripts without Origin."""
     try:
         parsed = urlsplit(origin)
         request_host = request.url.hostname
@@ -67,14 +67,14 @@ async def _guard_local_write_origin(request, call_next):
         origin = request.headers.get("origin")
         if origin and not _same_local_origin(origin, request):
             return JSONResponse(status_code=403, content={
-                "error": {"code": "ORIGIN_REJECTED", "message": "拒绝非本机同源写请求"},
+                "error": {"code": "ORIGIN_REJECTED", "message": "Write requests must come from the same local origin"},
             })
     return await call_next(request)
 
 
 @app.middleware("http")
 async def _no_cache_web_assets(request, call_next):
-    """本地开发时禁止缓存 HTML/CSS/JS，避免改完页面仍看到旧遮罩/旧脚本。"""
+    """Disable HTML, CSS, and JS caching so local edits appear immediately."""
     response = await call_next(request)
     path = request.url.path
     if not path.startswith("/api"):
@@ -86,16 +86,16 @@ async def _no_cache_web_assets(request, call_next):
 
 @app.exception_handler(ValueError)
 async def _value_error_handler(request, exc: ValueError):
-    """业务参数错误 → 400（含清晰的中文提示）。"""
+    """Return an actionable message with HTTP 400 for application validation errors."""
     return JSONResponse(status_code=400, content={"error": {"code": "BAD_REQUEST", "message": str(exc)}})
 
 
 
 @app.exception_handler(RequestValidationError)
 async def _validation_error_handler(request, exc: RequestValidationError):
-    """请求体结构错误 → 422（附字段级详情）。"""
+    """Return field-level details with HTTP 422 for invalid request bodies."""
     return JSONResponse(status_code=422, content={
-        "error": {"code": "VALIDATION_ERROR", "message": "请求参数校验失败", "detail": exc.errors()},
+        "error": {"code": "VALIDATION_ERROR", "message": "Request validation failed", "detail": exc.errors()},
     })
 
 
@@ -103,7 +103,7 @@ async def _validation_error_handler(request, exc: RequestValidationError):
 @app.exception_handler(app_contracts.RateFetchError)
 async def _rate_fetch_error_handler(request, exc: app_contracts.RateFetchError):
     return JSONResponse(status_code=502, content={
-        "error": {"code": "RATE_FETCH_FAILED", "message": f"汇率数据获取失败：{exc}"},
+        "error": {"code": "RATE_FETCH_FAILED", "message": f"Could not fetch exchange rate data ({exc})"},
     })
 
 
@@ -148,9 +148,9 @@ async def _defaults_conflict_error_handler(request, exc: app_defaults.DefaultsRe
 
 @app.exception_handler(Exception)
 async def _unhandled_error_handler(request, exc: Exception):
-    logger.exception("未处理异常：%s %s", request.method, request.url.path)
+    logger.exception("Unhandled exception during %s %s", request.method, request.url.path)
     return JSONResponse(status_code=500, content={
-        "error": {"code": "INTERNAL_ERROR", "message": "服务器内部错误，请查看服务端日志"},
+        "error": {"code": "INTERNAL_ERROR", "message": "Internal server error. Check the server log."},
     })
 
 
@@ -272,12 +272,12 @@ def api_reset_defaults(body: app_contracts.DefaultsResetIn):
 
 
 @app.get('/api/annual-rates')
-def api_annual_rates(year: int, currencies: str | None=Query(default=None, description='逗号分隔的币种列表，缺省为全部'), refresh: bool=Query(default=False, description='为 true 时跳过年度 Close 进程内缓存')):
+def api_annual_rates(year: int, currencies: str | None=Query(default=None, description='Comma-separated currency codes. Defaults to all currencies.'), refresh: bool=Query(default=False, description='Set to true to bypass the process cache for annual Close')):
     return app_rates.annual_rates(year, currencies, refresh)
 
 
 @app.get('/api/asset-rates')
-def api_asset_rates(currencies: str | None=Query(default='HKD,USD', description='资产换算币种，缺省为 HKD、USD'), refresh: bool=Query(default=False, description='为 true 时跳过实际交易日 Close 进程内缓存')):
+def api_asset_rates(currencies: str | None=Query(default='HKD,USD', description='Currency codes for asset conversion. Defaults to HKD and USD.'), refresh: bool=Query(default=False, description='Set to true to bypass the process cache for trading-day Close')):
     return app_rates.asset_rates(currencies, refresh)
 
 
@@ -286,5 +286,5 @@ def api_annual_budget(req: app_contracts.AnnualBudgetRequest):
     return app_budget.annual_budget(req)
 
 
-# 静态挂载最后注册，避免遮挡 API。
+# Register the static mount last so API routes match first.
 app.mount("/", StaticFiles(directory=app_config.WEB_DIR, html=True), name="web")

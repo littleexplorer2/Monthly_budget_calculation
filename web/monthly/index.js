@@ -1,5 +1,5 @@
-/* 月份选项、切换及月度计算请求。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Month settings, month switching, and monthly calculation requests.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -14,7 +14,7 @@
         return { region: 'Mainland', includeTravel: false, travelSelected: null };
       }
 
-      /** 把当前页的居住区域 / 是否旅居 / 旅居地点勾选快照到当月数据集 */
+      /** Save the residence region, travel toggle, and selected travel locations in the monthly dataset. */
       function snapshotMonthOptions(markSaved) {
         const o = {
           region: state.region === 'Overseas' ? 'Overseas' : 'Mainland',
@@ -34,7 +34,7 @@
         entity.options = service.snapshotMonthOptions(markSaved);
       }
 
-      /** 从当月数据集恢复居住区域与旅居勾选；该月没有记录则用默认值 */
+      /** Restore the residence region and travel settings from the monthly dataset. Use the defaults for a month without records. */
       function applyMonthOptions(key) {
         const entity = state.monthsByKey[key];
         const saved = entity && entity.options;
@@ -60,10 +60,10 @@
       }
 
       function confirmMonthCreation(year, month) {
-        return window.confirm(`是否要新增${year}年${sharedModule.pad2(month)}月的预算数据？`);
+        return window.confirm(`Create budget data for ${year}-${sharedModule.pad2(month)}?`);
       }
 
-      /** 仅勾选「包含旅居」时：创建旅居预算栏目；关闭时从 DOM 删除（不只是 CSS 隐藏） */
+      /** Create the travel budget section when Include travel is on and remove it from the DOM when off. */
       function updateTravelUiVisibility() {
         const on = !!state.includeTravel;
         const chk = sharedModule.$('#chk-include-travel');
@@ -90,7 +90,7 @@
       }
 
       /* --------------------------------------------------------------------------
-       * 计算
+       * Calculation
        * ------------------------------------------------------------------------ */
       async function calculate(options = {}) {
         const automatic = !!(options && options.automatic);
@@ -99,7 +99,7 @@
         const entity = state.monthsByKey[requestMonthKey];
         if (!entity || !Object.values(entity.itinerary || {}).some((ranges) => ranges.length)) {
           if (!automatic) {
-            feedbackModule.toast('请先在「行程安排」中添加行程', 'warn');
+            feedbackModule.toast('Add dates in Itinerary first.', 'warn');
             navigationModule.openBudgetTab('itinerary');
           }
           return false;
@@ -107,13 +107,13 @@
 
         state.busy = true;
         if (!automatic) {
-          feedbackModule.setLoading(true, '正在更新预算（需获取当月汇率，首次拉取可能需要数秒）…');
+          feedbackModule.setLoading(true, 'Updating the budget and fetching monthly rates. The first request may take a few seconds…');
         }
         try {
-          // 计算只消费已落盘实体。先把本标签页修改写入同一 revision，随后后端
-          // 在取汇率结束时再次 CAS；计算期间的任何编辑都会使旧结果无法落盘。
+          // Calculations read the saved entity. Save edits from this tab against the same revision before requesting rates.
+          // The backend checks that revision again after fetching rates so edits during the calculation keep old results from being saved.
           const inputsSaved = await persistenceModule.persist('now');
-          if (!inputsSaved) throw new Error('月份输入尚未可靠保存，请检查冲突提示后重试');
+          if (!inputsSaved) throw new Error('The monthly inputs could not be confirmed as saved. Check for conflicts and try again.');
           const stored = state.monthsByKey[requestMonthKey];
           const response = await apiModule.api(`/api/months/${encodeURIComponent(requestMonthKey)}/calculate`, {
             method: 'POST',
@@ -128,17 +128,17 @@
             if (!automatic) navigationModule.openBudgetTab('result');
           }
           if (result && result.stale) {
-            feedbackModule.toast('计算期间月份输入已修改，请重新计算', 'warn');
+            feedbackModule.toast('The monthly inputs changed during calculation. Recalculate the budget.', 'warn');
             return false;
           }
-          if (!automatic) feedbackModule.toast('预算已按当前月份修订计算并保存', 'success');
+          if (!automatic) feedbackModule.toast('The budget was calculated and saved for the current month revision.', 'success');
           return true;
         } catch (err) {
           const message = err.code === 'STATE_CONFLICT'
-            ? '计算期间月份输入发生变化，旧结果未保存；请重新计算'
+            ? 'The monthly inputs changed during calculation, so the result was discarded. Recalculate the budget.'
             : err.message;
-          feedbackModule.toast(automatic ? `自动更新月度预算失败：${message}` : message, 'error');
-          networkModule.maybeShowNetworkWarning(err.message); // 计算中的汇率拉取失败 → 同步提示 Yahoo 数据源请求失败
+          feedbackModule.toast(automatic ? `Could not automatically update the monthly budget. ${message}` : message, 'error');
+          networkModule.maybeShowNetworkWarning(err.message); // Show the Yahoo Finance warning if fetching rates fails.
           return false;
         } finally {
           state.busy = false;
@@ -146,19 +146,19 @@
         }
       }
 
-      /** 切换月份时同步切换当月全部页面数据：预算标准、行程、计算结果，
-       *  以及该月保存的居住区域 / 是否包含旅居 / 旅居地点勾选。 */
+      /** Switch months together with their budget standards, itinerary, results,
+       *  and saved residence region, travel toggle, and travel locations. */
       function switchMonthData() {
         service.applyMonthOptions(service.monthKey());
         service.syncOptionsUI();
 
-        // 注意：默认标准编辑区是独立区域，换月时保持展开状态与草稿，且不会碰当月覆盖
+        // Keep the default standards editor open with its draft when switching months. Monthly overrides are independent.
         standardsModule.resetStandardsToDefault();
         state.customLocations = [];
         state.customCurrencies = {};
-        standardsModule.loadOverrides();                                  // 该月保存的标准修改（含自定义地点/币种）
+        standardsModule.loadOverrides();                                  // Saved standards for the month, including custom locations and currencies.
         subscriptionsModule.syncCurrentMonth();
-        state.calcResult = resultsModule.loadResultForMonth(service.monthKey()); // 该月保存的计算结果
+        state.calcResult = resultsModule.loadResultForMonth(service.monthKey()); // Saved result for the month.
         standardsViewModule.renderStandards();
         subscriptionsModule.render();
         calendarModule.renderLocChips();
@@ -168,12 +168,12 @@
         service.renderMonthContext();
       }
 
-      /** 重绘所有随月份变化的界面；外壳初始化和月份导航共用这一入口。 */
+      /** Update month-dependent views during shell startup and month navigation. */
       function renderMonthContext() {
-        sharedModule.$('#month-label').textContent = `${state.year}年${sharedModule.pad2(state.month)}月`;
+        sharedModule.$('#month-label').textContent = `${state.year}-${sharedModule.pad2(state.month)}`;
         subscriptionsModule.render();
         service.syncOptionsUI();
-        sharedModule.$('#itinerary-month').textContent = `${state.year}年${state.month}月`;
+        sharedModule.$('#itinerary-month').textContent = `${state.year}-${sharedModule.pad2(state.month)}`;
         calendarModule.renderCalendar();
         itineraryModule.renderItinerary();
         calendarModule.updateManualDefaults();
@@ -182,7 +182,7 @@
 
       async function navigateToMonth(year, month) {
         if (year < 2000 || year > 2100) {
-          feedbackModule.toast('超出支持年份范围（2000-2100）', 'warn');
+          feedbackModule.toast('Choose a year from 2000 to 2100.', 'warn');
           return false;
         }
         if (year === state.year && month === state.month) return true;
@@ -191,11 +191,11 @@
         const createsMonth = !service.hasMonthData(targetKey);
         if (createsMonth && !service.confirmMonthCreation(year, month)) return false;
 
-        // 只有用户确认后才调用显式 ensure；渲染和初始化永远不会创建月份。
+        // Explicitly ensure the month after confirmation. Rendering and startup only read months.
         const sourceKey = service.monthKey();
         if (service.hasMonthData(sourceKey)) {
-          // 所有输入事件已即时进入实体并标记脏字段；切月只排空既有队列，
-          // 不因“离开页面”制造一个无业务变化的新 revision。
+          // Input events already update the entity and mark edited fields. Drain the existing queue when switching months
+          // so leaving the page does not create a revision by itself.
           if (!(await persistenceModule.persist('now'))) return false;
         }
         if (createsMonth) {
@@ -203,7 +203,7 @@
             const ensured = await persistenceModule.requestMonthCreation(targetKey);
             persistenceModule.acceptSavedMonth(ensured);
           } catch (err) {
-            feedbackModule.toast(`新增月份失败：${err.message}`, 'error');
+            feedbackModule.toast(`Could not create the month. ${err.message}`, 'error');
             return false;
           }
         }

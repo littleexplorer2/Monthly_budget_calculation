@@ -1,5 +1,5 @@
-/* 标签页注册、心跳、离开页面时最终保存。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Tab registration, heartbeat, and final save on page exit.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -11,17 +11,17 @@
         tabHeartbeatTimer: null,
       };
 
-      // localStorage 镜像的行程/选项月份上限（服务器真源不裁剪）
+      // Limit on months in the localStorage copy. Server records stay complete.
       const TAB_HEARTBEAT_INTERVAL_MS = 5000;
       const KEEPALIVE_PAYLOAD_LIMIT_BYTES = 60 * 1024;
 
       /* --------------------------------------------------------------------------
-       * 浏览器标签页生命周期（配合后端「关闭页面立即停止服务并释放端口」）
-       * - 页面加载 → 注册 tab；普通 pagehide（关闭/刷新/导航）→ 先保存再注销 tab；
-       *   后端在最后一个 tab 注销后保留短宽限期再退出进程。
-       * - 进入 bfcache 的 pagehide 不注销；普通刷新和多标签会按各自生命周期注册。
-       * - 每 5 秒刷新一次服务器租约；后台节流时服务端保留 5 分钟租约。
-       * - 关闭前做最后一次保存（行程 + 当月选项 + 标准修改均已落盘）。
+       * Browser tab lifecycle and server shutdown
+       * - Register on load. Save and unregister on a normal pagehide (close, refresh, or navigation).
+       *   The server waits through a short grace period after the last tab unregisters.
+       * - A page entering the back-forward cache stays registered. Refreshes and tabs register independently.
+       * - Renew the lease every 5 seconds. The lease lasts 5 minutes to allow for background throttling.
+       * - Flush itinerary, monthly options, and standard edits before closing.
        * ------------------------------------------------------------------------ */
       const TAB_ID = (window.crypto && typeof window.crypto.randomUUID === 'function')
         ? window.crypto.randomUUID()
@@ -31,7 +31,7 @@
         clearTimeout(runtime.tabHeartbeatTimer);
         if (runtime.tabUnregistered) return;
         runtime.tabHeartbeatTimer = setTimeout(service.heartbeatTab, TAB_HEARTBEAT_INTERVAL_MS);
-        // Node 测试环境不要让后台心跳阻止进程结束；浏览器的数字 timer 无此方法。
+        // Allow Node tests to finish while a heartbeat timer is pending.
         if (runtime.tabHeartbeatTimer && typeof runtime.tabHeartbeatTimer.unref === 'function') {
           runtime.tabHeartbeatTimer.unref();
         }
@@ -43,20 +43,20 @@
           const status = await apiModule.api('/api/tabs/heartbeat', {
             method: 'POST', body: { tab_id: TAB_ID }, timeout: 8000,
           });
-          // 后端不会让已注销标签页被迟到的在途心跳重新登记。若当前页面仍
-          // 存活而首次注册确实丢失，则由当前文档显式重新注册。
+          // Late heartbeats cannot revive an unregistered tab. If the document is still
+          // active and the first registration was lost, it registers again explicitly.
           if (status && status.registered === false) {
             if (!runtime.tabUnregistered) service.registerTab();
             return;
           }
           await persistenceModule.retryRecoveredDrafts();
-        } catch (_) { /* 短暂失败由下一次心跳或服务端租约处理 */ }
+        } catch (_) { /* The next heartbeat or lease handles transient failures */ }
         service.scheduleTabHeartbeat();
       }
 
       function registerTab() {
         apiModule.api('/api/tabs/register', { method: 'POST', body: { tab_id: TAB_ID }, timeout: 10000 })
-          .catch(() => { /* 服务尚未就绪等场景忽略 */ });
+          .catch(() => { /* The service may still be starting */ });
         service.scheduleTabHeartbeat();
       }
 
@@ -83,7 +83,7 @@
           if (finalWrite.months.length || finalWrite.global) unregisterPayload.state = finalWrite;
           const dirtyMonthCount = Object.values(persistenceModule.runtime.dirtyMonthFields)
             .filter((fields) => fields && fields.size).length;
-          // revision=0 草稿必须先走 ensure；keepalive 不能替它绕过显式建月。
+          // A revision 0 draft needs an explicit month creation before keepalive can write it.
           if (dirtyMonthCount > finalWrite.months.length
               || (persistenceModule.runtime.dirtyGlobalFields.size && !finalWrite.global)) {
             unregisterPayload.state_omitted = true;
@@ -95,8 +95,8 @@
         }
         let payload = JSON.stringify(unregisterPayload);
         if (new Blob([payload]).size > KEEPALIVE_PAYLOAD_LIMIT_BYTES) {
-          // 浏览器通常拒绝超过约 64 KiB 的 sendBeacon/keepalive 请求。状态已先写入
-          // localStorage；显式通知服务端不要自动退出，避免把未传输数据当成已保存。
+          // Browsers usually reject sendBeacon and keepalive requests over roughly 64 KiB.
+          // State is in localStorage. Keep the server alive while writes are still pending.
           payload = JSON.stringify({ tab_id: TAB_ID, state_omitted: true });
         }
         const fallbackFetch = () => fetch('/api/tabs/unregister', {
@@ -104,7 +104,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: payload,
           keepalive: true,
-        }).catch(() => { /* 忽略 */ });
+        }).catch(() => { /* Best effort */ });
         let queued = false;
         try {
           if (typeof navigator.sendBeacon === 'function') {
@@ -112,22 +112,22 @@
               '/api/tabs/unregister', new Blob([payload], { type: 'application/json' }),
             );
           }
-        } catch (_) { /* 忽略 */ }
+        } catch (_) { /* Best effort */ }
         if (!queued) {
-          try { fallbackFetch(); } catch (_) { /* 忽略 */ }
+          try { fallbackFetch(); } catch (_) { /* Best effort */ }
         }
       }
 
       function start() {
-        // 浏览器随页面释放此锁，别的标签页只提示恢复已经离开的编辑者留下的草稿。
+        // The page releases this lock on exit, so other tabs offer recovery only for abandoned drafts.
         if (navigator.locks?.request) {
           navigator.locks.request(persistenceModule.UNSYNCED_KEY + '-' + TAB_ID, () => new Promise((release) => {
             runtime.releaseDraftLock = release;
             if (runtime.tabUnregistered) release();
-          })).catch((err) => console.warn('无法登记本机草稿', err));
+          })).catch((err) => console.warn('Could not register the local draft', err));
         }
-        // pagehide 同时覆盖普通导航、刷新和关闭；进入 bfcache 时页面仍然存活，
-        // 不能注销最后一个标签页并触发后端退出。
+        // Normal pagehide covers navigation, refresh, and close. Pages in the back-forward
+        // cache stay active, so they must stay registered and keep the server running.
         window.addEventListener('pagehide', (ev) => {
           if (ev.persisted) return;
           service.unregisterTab();
@@ -142,7 +142,7 @@
             service.heartbeatTab();
           }
         });
-        // 立即注册（无需等待 DOM，避免关闭倒计时期间页面加载完成前服务退出）
+        // Register immediately so a shutdown countdown cannot finish before the DOM is ready.
         service.registerTab();
       }
 

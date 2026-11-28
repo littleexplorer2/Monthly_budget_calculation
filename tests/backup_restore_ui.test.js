@@ -25,9 +25,9 @@ test('data manager lists immutable backups and restores with the catalog CAS tok
   await env.app.openDataManager();
 
   const list = env.doc.querySelector('#data-modal-list');
-  assert.match(list.textContent, /最新完整备份/);
-  assert.match(list.textContent, /2 个月/);
-  assert.match(list.textContent, /恢复此备份/);
+  assert.match(list.textContent, /Latest Complete Backup/);
+  assert.match(list.textContent, /2 months/);
+  assert.match(list.textContent, /Restore Backup/);
 
   await env.app.restoreBackup('2026-11-05_10-00-00.000_UTC+0800_run-deadbeef');
   const request = env.requests.find((item) => item.url === '/api/backups/restore');
@@ -48,7 +48,7 @@ test('data manager exposes damaged snapshots as non-restorable evidence', async 
       backups: [{
         id: 'broken-snapshot', createdAt: null, reason: null,
         fileCount: 0, monthCount: 0, restorable: false,
-        error: '备份文件摘要不匹配',
+        error: 'Backup file digest does not match',
       }],
     },
   });
@@ -56,8 +56,8 @@ test('data manager exposes damaged snapshots as non-restorable evidence', async 
   await env.app.openDataManager();
 
   const list = env.doc.querySelector('#data-modal-list');
-  assert.match(list.textContent, /不可恢复/);
-  assert.match(list.textContent, /摘要不匹配/);
+  assert.match(list.textContent, /Cannot restore/);
+  assert.match(list.textContent, /digest does not match/);
   assert.equal(list.querySelector('[data-action="restore-backup"]'), null);
 });
 
@@ -69,7 +69,7 @@ test('data manager distinguishes intact legacy v1 snapshots from damaged backups
         id: 'legacy-v1', createdAt: '2026-11-04T10:00:00+08:00',
         reason: 'last-browser-tab-closed', fileCount: 2, monthCount: 0,
         kind: 'legacy-v1', restorable: false,
-        error: '旧版 v1 快照须使用对应旧版本在隔离目录中人工回滚',
+        error: 'Restore legacy v1 snapshots manually with the matching version in an isolated directory',
       }],
     },
   });
@@ -77,8 +77,8 @@ test('data manager distinguishes intact legacy v1 snapshots from damaged backups
   await env.app.openDataManager();
 
   const list = env.doc.querySelector('#data-modal-list');
-  assert.match(list.textContent, /旧版 v1/);
-  assert.match(list.textContent, /仅供人工回滚/);
-  assert.doesNotMatch(list.textContent, /不可恢复/);
+  assert.match(list.textContent, /Legacy v1/);
+  assert.match(list.textContent, /Manual rollback only/);
+  assert.doesNotMatch(list.textContent, /Cannot restore/);
   assert.equal(list.querySelector('[data-action="restore-backup"]'), null);
 });

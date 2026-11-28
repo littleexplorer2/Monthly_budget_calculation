@@ -22,7 +22,7 @@ class MonthlyRateFallbackTests(unittest.TestCase):
         with mock.patch.object(
             rates_service,
             "_fetch_rates_parallel",
-            side_effect=[RateFetchError("本月没有行情"), previous],
+            side_effect=[RateFetchError("No rates for this month"), previous],
         ) as fetch:
             rates, source = rates_service._fetch_budget_rates(
                 ["CNY", "USD"], 2026, 11, today=dt.date(2026, 11, 1),
@@ -61,7 +61,7 @@ class MonthlyRateFallbackTests(unittest.TestCase):
         ), mock.patch.object(
             rates_service,
             "_fetch_rates_parallel",
-            side_effect=[RateFetchError("本月没有行情"), previous],
+            side_effect=[RateFetchError("No rates for this month"), previous],
         ) as fetch:
             rates, source = rates_service._fetch_budget_rates(
                 ["USD"], 2027, 1, today=dt.date(2027, 1, 1),
@@ -79,11 +79,11 @@ class MonthlyRateFallbackTests(unittest.TestCase):
             ((2026, 10), dt.date(2026, 11, 1)),
         ):
             with self.subTest(requested=requested, today=today):
-                original = RateFetchError("本月没有行情")
+                original = RateFetchError("No rates for this month")
                 with mock.patch.object(
                     rates_service, "_fetch_rates_parallel", side_effect=original,
                 ) as fetch:
-                    with self.assertRaisesRegex(RateFetchError, "本月没有行情"):
+                    with self.assertRaisesRegex(RateFetchError, "No rates for this month"):
                         rates_service._fetch_budget_rates(
                             ["USD"], *requested, today=today,
                         )
@@ -93,11 +93,11 @@ class MonthlyRateFallbackTests(unittest.TestCase):
         with mock.patch.object(
             rates_service,
             "_fetch_rates_parallel",
-            side_effect=[RateFetchError("本月没有行情"), RateFetchError("上月也不可用")],
+            side_effect=[RateFetchError("No rates for this month"), RateFetchError("Previous month is also unavailable")],
         ):
             with self.assertRaisesRegex(
                 RateFetchError,
-                "本月没有行情.*2026-10 月平均汇率回退失败.*上月也不可用",
+                "No rates for this month.*Fallback to the average exchange rates for 2026-10 failed.*Previous month is also unavailable",
             ):
                 rates_service._fetch_budget_rates(
                     ["USD"], 2026, 11, today=dt.date(2026, 11, 1),

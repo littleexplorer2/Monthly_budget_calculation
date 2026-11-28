@@ -1,4 +1,4 @@
-"""汇率查询、磁盘缓存与数据管理用例。"""
+"""Exchange rate queries, disk caching, and cache management."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ _rates_disk_lock = threading.Lock()
 
 
 def _rates_month_file(year: int, month: int) -> Path:
-    """该月汇率文件路径；macOS 大小写敏感，兼容 .JSON 等变体。"""
+    """Find the monthly cache file, including extensions such as .JSON on case-sensitive macOS volumes."""
     name = f"{year:04d}-{month:02d}.json"
     path = RATES_DATA_DIR / name
     if path.exists() or not RATES_DATA_DIR.exists():
@@ -48,7 +48,7 @@ def _rates_month_file(year: int, month: int) -> Path:
 
 
 def _list_rate_months() -> list[str]:
-    """列出磁盘上已保存汇率的月份（YYYY-MM，升序）。"""
+    """List cached rate months in ascending YYYY-MM order."""
     if not RATES_DATA_DIR.exists():
         return []
     months = []
@@ -67,7 +67,7 @@ def _list_rate_months() -> list[str]:
 
 
 def _load_rates_month_file(year: int, month: int) -> dict | None:
-    """读取该月磁盘缓存 {currency: {date: rate}}；文件不存在或损坏返回 None。"""
+    """Read a monthly cache mapping currencies and dates to rates. Return None for a missing or corrupt file."""
     path = _rates_month_file(year, month)
     if not path.exists():
         return None
@@ -76,23 +76,23 @@ def _load_rates_month_file(year: int, month: int) -> dict | None:
             data = storage.read_json_file(path)
         return data
     except OSError as exc:
-        logger.warning("读取汇率磁盘缓存失败 %s：%s", path, exc)
+        logger.warning("Could not read the exchange rate cache at %s (%s)", path, exc)
         return None
 
 
 
 def _save_rates_month_file(year: int, month: int, series_map: dict[str, pd.Series],
                            *, as_of: dt.date | None = None) -> None:
-    """把整月汇率写入磁盘缓存（原子写，Windows / macOS 均可）。
+    """Write a full month of exchange rates to disk atomically on Windows and macOS.
 
-    读取、合并与原子替换位于同一个锁内，避免两个标签页同时写不同
-    币种时后写者覆盖先写者。重新拉取只替换请求中的币种，不能删除
-    同一文件里其它未请求币种的有效缓存。
+    Lock reading, merging, and replacement together to preserve concurrent
+    updates for different currencies. A refresh replaces only the requested
+    currencies and keeps the other entries.
     """
     try:
         RATES_DATA_DIR.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        logger.warning("创建汇率缓存目录失败：%s", exc)
+        logger.warning("Could not create the exchange rate cache directory (%s)", exc)
         return
     path = _rates_month_file(year, month)
     month_end = pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
@@ -119,13 +119,13 @@ def _save_rates_month_file(year: int, month: int, series_map: dict[str, pd.Serie
             }
             storage.atomic_write_text(path, json.dumps(data, ensure_ascii=False))
     except OSError as exc:
-        logger.warning("写入汇率磁盘缓存失败 %s：%s", path, exc)
+        logger.warning("Could not write the exchange rate cache at %s (%s)", path, exc)
 
 
 
 def _disk_currency_cache_is_fresh(data: dict, currency: str, year: int, month: int,
                                   *, as_of: dt.date | None = None) -> bool:
-    """判断单币种磁盘缓存是否覆盖了应有区间且足够新。"""
+    """Check that one currency's cache is current and covers the required dates."""
     currency_data = data.get(currency) if isinstance(data, dict) else None
     if not isinstance(currency_data, dict) or not currency_data:
         return False
@@ -155,8 +155,8 @@ def _disk_currency_cache_is_fresh(data: dict, currency: str, year: int, month: i
     expected_end = month_end if (year, month) < (today.year, today.month) else min(today, month_end)
     if expected_end < month_start:
         return False
-    # 旧缓存也必须逐日完整且为有效正数；只检查首尾会把中间缺口交给
-    # fill_month_rate_series 伪造成一整月数据。
+    # Require valid positive rates for every day. Checking only the endpoints
+    # lets fill_month_rate_series fill undetected gaps in legacy entries.
     expected_dates = {
         (month_start + dt.timedelta(days=offset)).isoformat()
         for offset in range((expected_end - month_start).days + 1)
@@ -169,8 +169,8 @@ def _disk_currency_cache_is_fresh(data: dict, currency: str, year: int, month: i
                 or not (0 < value <= sys.float_info.max)):
             return False
     if (year, month) < (today.year, today.month):
-        # 历史缓存可能是在当月中途生成后一直未刷新；只有确实覆盖月末
-        # 才能视为完整。旧版无 _meta 的完整缓存仍可继续使用。
+        # A legacy cache created partway through a month may still be missing month-end rates.
+        # A complete legacy cache remains usable without _meta.
         return last_cached >= month_end
     if (year, month) != (today.year, today.month) or last_cached < min(today, month_end):
         return False
@@ -180,7 +180,7 @@ def _disk_currency_cache_is_fresh(data: dict, currency: str, year: int, month: i
 
 
 def _series_from_disk(data: dict, start: str, end: str, *, as_of: dt.date) -> pd.Series:
-    """从磁盘缓存构造整月汇率序列（缺失日期用最近可用值填充）。"""
+    """Build full-month rate series from disk and fill missing dates with the nearest available rates."""
     index = pd.date_range(start, end)
     series = pd.Series(
         [data.get(d.strftime("%Y-%m-%d")) for d in index],
@@ -189,7 +189,7 @@ def _series_from_disk(data: dict, start: str, end: str, *, as_of: dt.date) -> pd
     )
     completed = rates_core.fill_month_rate_series(series, start, end, as_of=as_of)
     if completed is None:
-        raise app_contracts.RateFetchError(f"磁盘汇率缓存没有 {start} 至 {end} 的有效数据")
+        raise app_contracts.RateFetchError(f"The disk cache contains no valid exchange rates from {start} through {end}")
     return completed
 
 
@@ -197,11 +197,11 @@ def _series_from_disk(data: dict, start: str, end: str, *, as_of: dt.date) -> pd
 def _fetch_rates_parallel(currencies: list[str], start: str, end: str,
                           max_workers: int = 4, refresh: bool = False,
                           as_of: dt.date | None = None) -> dict[str, pd.Series]:
-    """获取整月多币种汇率。
+    """Fetch exchange rates for multiple currencies for the full month.
 
-    refresh=False：进程内缓存 → 磁盘缓存 → 仅下载缺失币种并回写磁盘。
-    refresh=True：跳过内存与磁盘缓存，向 Yahoo Finance 重新下载并覆盖两级缓存。
-    任一预算币种失败即整体失败并给出清晰错误，避免生成缺少汇率的不完整预算。
+    With refresh=False, use the process cache, then disk, then download and cache missing currencies.
+    With refresh=True, download from Yahoo Finance and update both caches.
+    If a required currency fails, return an error instead of an incomplete budget.
     """
     if not currencies:
         return {}
@@ -221,7 +221,7 @@ def _fetch_rates_parallel(currencies: list[str], start: str, end: str,
         if not missing:
             return rates
 
-        # 2) 磁盘缓存：整月文件已存在 → 直接构造序列
+        # Build the full-month series from disk cache entries.
         disk_data = _load_rates_month_file(year, month)
         if disk_data:
             for curr in missing:
@@ -232,12 +232,12 @@ def _fetch_rates_parallel(currencies: list[str], start: str, end: str,
                             disk_data[curr], start, end, as_of=current_day,
                         )
                     except (app_contracts.RateFetchError, TypeError, ValueError) as exc:
-                        # 单个缓存条目损坏时把它当成 miss 并重新下载；缓存不是
-                        # 用户输入，不能让可修复的本地缓存错误映射成请求参数 400。
-                        logger.warning("忽略损坏的汇率缓存 %s %s：%s", curr, start[:7], exc)
+                        # Treat a corrupt cache entry as a miss and download rates again.
+                        # This lets a recoverable local cache failure avoid an HTTP 400.
+                        logger.warning("Skipping corrupt cache data for %s in %s (%s)", curr, start[:7], exc)
             missing = [c for c in missing if c not in rates]
 
-    # 3) 下载缺失币种（refresh 时即为全部请求币种），成功后回写磁盘与内存
+    # Download missing currencies, or fetch all requested currencies on refresh, then update both caches.
     if missing:
         workers = max(1, min(max_workers, len(missing)))
         downloaded: dict[str, pd.Series] = {}
@@ -254,10 +254,10 @@ def _fetch_rates_parallel(currencies: list[str], start: str, end: str,
                 curr = futures[fut]
                 try:
                     downloaded[curr] = fut.result()
-                except Exception as exc:  # noqa: BLE001 - 汇总所有币种的失败原因
+                except Exception as exc:  # noqa: BLE001 - collect errors for all requested currencies.
                     errors.append(f"{curr}: {exc}")
         if errors:
-            raise app_contracts.RateFetchError("；".join(errors))
+            raise app_contracts.RateFetchError(", ".join(errors))
         rates.update(downloaded)
         _save_rates_month_file(year, month, downloaded, as_of=current_day)
 
@@ -323,7 +323,7 @@ def _fetch_budget_rates(currencies: list[str], year: int, month: int,
                 averages[currency] = average
         except (app_contracts.RateFetchError, ValueError) as previous_error:
             raise app_contracts.RateFetchError(
-                f"{current_error}；{source_month} 月平均汇率回退失败：{previous_error}"
+                f"{current_error}. Fallback to the average exchange rates for {source_month} failed ({previous_error})."
             ) from previous_error
 
         return fallback_rates, {
@@ -339,7 +339,7 @@ def _fetch_budget_rates(currencies: list[str], year: int, month: int,
 def _fetch_annual_close_rates(currencies: list[str], start: str, end: str,
                               max_workers: int = 4, refresh: bool = False,
                               ) -> tuple[dict[str, pd.Series], dict[str, str]]:
-    """并行获取全年实际交易日 Close；不与月度磁盘缓存混用。"""
+    """Fetch actual trading-day Close in parallel using the annual rate cache."""
     if not currencies:
         return {}, {}
     rates: dict[str, pd.Series] = {}
@@ -357,17 +357,17 @@ def _fetch_annual_close_rates(currencies: list[str], start: str, end: str,
             currency = futures[future]
             try:
                 rates[currency] = future.result()
-            except Exception as exc:  # noqa: BLE001 - 按币种返回部分失败，不伪造总额
+            except Exception as exc:  # noqa: BLE001 - preserve partial results and per-currency errors.
                 errors[currency] = str(exc)
     return rates, errors
 
 
 
 def _annual_observed_through(stats: dict[str, dict]) -> str | None:
-    """返回所有实际外币行情共同覆盖到的保守截止日。
+    """Return the conservative cutoff date covered by all actual foreign-currency data.
 
-    CNY/CNY 是恒等汇率，不是 Yahoo 交易日收盘样本，存在其它币种时不让
-    它把截止日错误推进到自然日当天。
+    CNY is an identity rate. When foreign rates are requested, use their trading-day
+    observations to determine the cutoff date.
     """
     foreign_dates = [
         row["last_date"] for currency, row in stats.items()
@@ -395,19 +395,19 @@ def _close_rates_payload(start, end, rates, order, errors):
     }
 
 
-# 这是面向页面探测的墙钟上限，不承诺中断 yfinance 内部已经开始的
-# cookie/crumb 或备援线程。超时只代表本次探测未完成，实际预算请求仍走
-# 正常行情管线并保留其错误原因。
+# Bound the time spent waiting in the connectivity check. Internal yfinance
+# cookie, crumb, and fallback threads may keep running. Regular rate requests
+# still use the normal pipeline and report their own errors.
 NETWORK_CHECK_TIMEOUT = 24.0
 
 
 
 def api_network_check():
-    """快速检测能否从 Yahoo Finance 下载汇率数据（供页面打开时提示网络状态）。
+    """Check whether Yahoo Finance can currently supply exchange rates for the Web app.
 
-    用最近 6 个自然日窗口探测单个稳定币种 HKD。该接口只能判断 Yahoo
-    数据源本次请求是否成功，不能把超时、限流或空响应直接诊断成用户网络或
-    VPN 故障，因此失败响应会保留具体原因并使用中性提示。
+    Probe one active currency, HKD, in a six-calendar-day window. The response
+    preserves the reason so an empty response, timeout, or rate limit remains
+    distinguishable from local connectivity problems.
     """
     today = dt.date.today()
     start = (today - dt.timedelta(days=6)).isoformat()
@@ -415,7 +415,7 @@ def api_network_check():
     t0 = time.monotonic()
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="netcheck")
     try:
-        # 注意：必须走原始下载器（绕过内存/磁盘缓存），否则离线时检测会“假通过”
+        # Bypass both caches so a cached response cannot mask an offline data source.
         fut = pool.submit(
             rates_core.get_historical_rates,
             ["HKD"], start, end, as_of=today,
@@ -424,55 +424,55 @@ def api_network_check():
             rates = fut.result(timeout=NETWORK_CHECK_TIMEOUT)
         except FutureTimeoutError:
             fut.cancel()
-            message = f"Yahoo Finance 响应超过 {NETWORK_CHECK_TIMEOUT:g} 秒"
-            logger.warning("Yahoo Finance 连通性检测超时：%s", message)
+            message = f"Yahoo Finance took longer than {NETWORK_CHECK_TIMEOUT:g} seconds"
+            logger.warning("Yahoo Finance connectivity check timed out (%s)", message)
             return JSONResponse(status_code=200, content={
                 "ok": False,
                 "reason": "timeout",
                 "error": message,
-                "hint": "Yahoo Finance 响应超时，本次连通性检测未完成；实际汇率请求仍会按正常流程重试。",
+                "hint": "Yahoo Finance timed out before the connectivity check could finish. Regular exchange rate requests will still retry.",
             })
         series = rates["HKD"]
         if series is None or series.dropna().empty:
-            raise app_contracts.RateFetchError("探测窗口内无汇率数据")
+            raise app_contracts.RateFetchError("No exchange rates were available in the probe window")
         latency_ms = int((time.monotonic() - t0) * 1000)
         return {"ok": True, "latency_ms": latency_ms, "source": "Yahoo Finance"}
-    except Exception as exc:  # noqa: BLE001 - 所有失败都视为不可达
-        logger.warning("Yahoo Finance 连通性检测失败：%s", exc)
+    except Exception as exc:  # noqa: BLE001 - report any probe failure as unreachable.
+        logger.warning("Yahoo Finance connectivity check failed (%s)", exc)
         return JSONResponse(status_code=200, content={
             "ok": False,
             "reason": "source_unavailable",
             "error": str(exc)[:300],
-            "hint": "暂时无法从 Yahoo Finance 获取汇率数据；请稍后重试，若持续失败再检查网络或代理设置。",
+            "hint": "Yahoo Finance exchange rates are temporarily unavailable. Try again later. If this persists, check your network or proxy settings.",
         })
     finally:
-        # wait=False 才能使上面的超时成为真正的请求墙钟上限。
+        # Return at the deadline even if the worker is still running.
         pool.shutdown(wait=False, cancel_futures=True)
 
 
 
 def api_data_rates_list():
-    """列出磁盘上已保存的汇率月份（供「数据管理」界面展示）。"""
+    """Return the months with exchange rates cached on disk for Data Management."""
     return {"months": _list_rate_months()}
 
 
 
 def api_data_rates_delete(body: app_contracts.MonthListIn):
-    """删除指定月份的磁盘汇率缓存，并同步清理进程内缓存。
+    """Delete selected monthly disk entries and invalidate their process cache entries.
 
-    先全量校验月份格式，再执行删除（避免部分成功后才发现非法月份）。
+    Validate every month before deleting any entry to avoid partial deletion on invalid input.
     """
-    # 1) 全量校验
+    # Validate the full list.
     parsed: list[tuple[int, int]] = []
     for m in body.months:
         match = re.fullmatch(r"([0-9]{4})-(0[1-9]|1[0-2])", m)
         if match is None:
-            raise ValueError(f"月份格式无效：{m!r}（应为 YYYY-MM）")
+            raise ValueError(f"Invalid month format {m!r}. Use YYYY-MM.")
         year, month = (int(part) for part in match.groups())
         app_contracts.validate_supported_year(year)
         parsed.append((year, month))
 
-    # 2) 执行删除
+    # Delete the validated entries.
     removed: list[str] = []
     for (year, month), m in zip(parsed, body.months):
         path = _rates_month_file(year, month)
@@ -482,7 +482,7 @@ def api_data_rates_delete(body: app_contracts.MonthListIn):
                     path.unlink()
                 removed.append(m)
             except OSError as exc:
-                raise app_contracts.RateFetchError(f"删除汇率缓存失败 {path}：{exc}")
+                raise app_contracts.RateFetchError(f"Could not delete the exchange rate cache file at {path} ({exc})")
         start, end = app_contracts.month_bounds(year, month)
         rates_core.purge_rates_cache(start, end, rate_kind="monthly")
     return {"removed": removed, "months": _list_rate_months()}
@@ -492,7 +492,7 @@ def api_data_rates_delete(body: app_contracts.MonthListIn):
 def api_annual_rates(year: int,
                      currencies: str | None = None,
                      refresh: bool = False):
-    """年初至截止日的实际交易日收盘汇率统计（不填充非交易日）。"""
+    """Summarize actual trading-day Close from January 1 through the cutoff date."""
     start, end = app_contracts.annual_bounds(year)
     curr_list = app_metadata.parse_currencies(currencies)
     rates, errors = _fetch_annual_close_rates(curr_list, start, end, refresh=refresh)
@@ -501,7 +501,7 @@ def api_annual_rates(year: int,
 
 def api_asset_rates(currencies: str | None = "HKD,USD",
                     refresh: bool = False):
-    """资产参考汇率：最近 365 天实际交易日 Close 算术平均。"""
+    """Return asset reference rates as mean trading-day Close over the last 365 days."""
     start, end = app_contracts.trailing_year_bounds()
     curr_list = app_metadata.parse_currencies(currencies)
     rates, errors = _fetch_annual_close_rates(curr_list, start, end, refresh=refresh)

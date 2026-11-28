@@ -1,6 +1,6 @@
-"""旧计算入口的兼容层；新代码直接调用 core 或 application 对应模块。
+"""Compatibility layer for the legacy calculation entry points.
 
-这里不持有标准、缓存或计算公式。用户默认值由应用层提供，底层只接收快照。
+New code calls core or application directly. The application supplies the default standards snapshot to the calculation layer.
 """
 
 from application.defaults import (

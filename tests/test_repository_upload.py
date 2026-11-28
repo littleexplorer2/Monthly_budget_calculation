@@ -27,7 +27,7 @@ class RepositoryUploadTests(unittest.TestCase):
     def test_api_requires_explicit_user_confirmation_before_uploading_user_data(self):
         with self.assertRaisesRegex(
                 repository_service.app_contracts.RepositoryUploadError,
-                "用户明确确认",
+                "Explicit user confirmation is required",
         ):
             repository_service._upload_data_to_remote()
 
@@ -38,7 +38,7 @@ class RepositoryUploadTests(unittest.TestCase):
         ) as upload:
             with self.assertRaisesRegex(
                     repository_service.app_contracts.RepositoryUploadError,
-                    "用户明确确认",
+                    "Explicit user confirmation is required",
             ):
                 repository_service.api_data_upload(SimpleNamespace(user_confirmed=False))
             upload.assert_not_called()
@@ -136,7 +136,7 @@ class RepositoryUploadTests(unittest.TestCase):
             with mock.patch.object(repository_service, "_run_git", side_effect=make_concurrent_commit):
                 repository_service._upload_data_to_remote(project, user_confirmed=True)
             self.assertEqual(run_git(root, "--git-dir", str(remote), "rev-parse", "main").stdout.strip(), checked_id)
-            with self.assertRaisesRegex(repository_service.app_contracts.RepositoryUploadError, "非预算数据"):
+            with self.assertRaisesRegex(repository_service.app_contracts.RepositoryUploadError, "Local commits include changes outside budget data"):
                 repository_service._upload_data_to_remote(project, user_confirmed=True)
             self.assertEqual(run_git(root, "--git-dir", str(remote), "show", "main:other.txt").stdout, "original")
 

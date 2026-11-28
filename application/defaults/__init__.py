@@ -1,4 +1,4 @@
-"""用户默认标准模块的公共接口。"""
+"""Public interface for default settings."""
 
 from .service import (
     ALL_BUDGET_LOCATIONS,

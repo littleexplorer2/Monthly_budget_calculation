@@ -1,4 +1,4 @@
-"""budget 模块公开入口。"""
+"""Public interface for the budget use cases."""
 
 from .service import (
     _expand_itinerary as expand_itinerary,

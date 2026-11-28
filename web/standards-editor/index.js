@@ -1,5 +1,5 @@
-/* 默认标准草稿、输入、新建删除及显式保存。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Drafts, inputs, additions, deletions, and explicit saves for budget standards.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -15,13 +15,13 @@
       };
 
       /* --------------------------------------------------------------------------
-       * 「服务器默认预算标准」独立区域
-       * - 当月预算面板的输入只改当前 v2 月份实体的 standards；
-       * - 默认标准面板的输入只改 state.defaultsDraft，由「保存默认标准」写入
-       *   data/defaults.json（影响之后的新月份），保存不改动当月数值。
+       * Separate editor for default budget standards
+       * - The monthly editor updates standards in the selected v2 month entity.
+       * - The default standards editor updates state.defaultsDraft. Save Defaults writes it to
+       *   data/defaults.json for future months. The current month's values remain in its snapshot.
        * ------------------------------------------------------------------------ */
 
-      /** 进入「默认标准」编辑：只复制服务器默认值；月内临时项目不得被隐式提升。 */
+      /** Open the default standards editor with a copy of saved defaults. Monthly additions stay in the month. */
       function beginDefaultsDraft() {
         const draft = sharedModule.deepClone(state.meta.default_standards || { variable: {}, fixed: {}, travel: {}, extra: {} });
         draft.variable = draft.variable || {};
@@ -39,7 +39,7 @@
         };
       }
 
-      /** 放弃未保存的默认标准草稿，重新以服务器已保存默认值构造草稿 */
+      /** Replace an unsaved draft with the server's saved defaults. */
       function reconstructDefaultsDraft() {
         const keepCustoms = state.customLocations;
         const keepCurrs = state.customCurrencies;
@@ -53,7 +53,7 @@
         state.editingDefaults = prevEditing;
       }
 
-      /** 默认预算标准是否有未保存的改动（收起编辑区时一律视为没有） */
+      /** Whether the open default standards editor has unsaved changes. */
       function defaultsDraftDirty() {
         if (!state.editingDefaults || !state.defaultsDraft) return false;
         return service.countDefaultsDiffs() > 0;
@@ -68,7 +68,7 @@
           );
       }
 
-      /** 比较两套标准（variable/fixed/travel/extra）的差异处数 */
+      /** Count differences across variable, fixed, travel, and extra standards. */
       function countStandardsDiffs(a, b) {
         const left = a || {};
         const right = b || {};
@@ -111,8 +111,8 @@
         return subscriptionsModule.defaultsSectionHtml();
       }
 
-      /** 生成「与默认值不同」标记；dir 决定行内动作指向哪一侧。
-       *  当月侧提供「存入默认」（只写内存草稿，需再点保存）；默认标准侧提供「还原」。 */
+      /** Build a different-from-default marker. dir selects which side the inline action applies to.
+       *  The default standards editor provides Restore. Saving a draft is a separate action. */
       function diffChipHtml(cat, loc, curr, field, left, right, dir) {
         const fld = field || '';
         const a = left && right ? (fld ? (left[curr] || {})[fld] : left[curr]) : null;
@@ -122,24 +122,24 @@
         let btn = '';
         if (toDefaults) {
           btn = `<button type="button" class="chip-diff-btn" data-action="revert-row"
-               title="把该项恢复为已保存的默认值 ${Number(b)}">还原</button>`;
+               title="Restore this item to the saved default of ${Number(b)}">Restore</button>`;
         }
-        const where = toDefaults ? '与已保存默认值不同' : '与默认值不同';
+        const where = toDefaults ? 'Differs from saved default' : 'Differs from default';
         return `<span class="chip-diff" data-action="chip" data-cat="${sharedModule.esc(cat)}" data-loc="${sharedModule.esc(loc)}" data-curr="${sharedModule.esc(curr)}" data-field="${sharedModule.esc(fld)}">
-          <span class="chip-diff-text">${where} · 默认 ${Number(b)}</span>${btn}</span>`;
+          <span class="chip-diff-text">${where} · Default ${Number(b)}</span>${btn}</span>`;
       }
 
-      /** 当月表格：只标记与服务器默认值不同的行（不会改动默认标准） */
+      /** Mark monthly rows that differ from the saved defaults. */
       function monthDiffChip(cat, loc, curr, field) {
         if (state.monthStandardsSnapshot) return '';
         const defs = state.meta.default_standards;
         if (cat === 'extra') return service.diffChipHtml(cat, loc, curr, field, state.standards.extra, defs.extra, 'to-month');
         const defGroup = (defs[cat] || {})[loc];
-        if (!defGroup || defGroup[curr] == null) return ''; // 当月新建（默认标准里没有）→ 已有「新建」标记
+        if (!defGroup || defGroup[curr] == null) return ''; // New monthly entries already have a Custom marker.
         return service.diffChipHtml(cat, loc, curr, field, state.standards[cat][loc], defGroup, 'to-month');
       }
 
-      /** 默认标准区域：标记与已保存默认值不同的行 */
+      /** Mark default standards rows that differ from the saved defaults. */
       function defaultsDiffChip(cat, loc, curr, field) {
         const draft = state.defaultsDraft;
         if (!draft) return '';
@@ -150,7 +150,7 @@
         return service.diffChipHtml(cat, loc, curr, field, draftGroup, (saved[cat] || {})[loc] || {}, 'to-defaults');
       }
 
-      /** 当月预算：只改本月实体的完整标准快照，不影响默认标准 */
+      /** Update the complete standards snapshot for this month. */
       function applyMonthInput(cat, loc, curr, field, value) {
         if (cat === 'extra') {
           standardsModule.ensureExtraStandards();
@@ -161,10 +161,10 @@
           state.standards[cat][loc][curr] = value;
         }
         persistenceModule.saveState(['standards']);
-        travelModule.renderTravelPicker();   // 旅居金额变化同步到选择菜单
+        travelModule.renderTravelPicker();   // Refresh the travel picker when travel amounts change.
       }
 
-      /** 默认标准区域：只改内存草稿，由「保存默认标准」写入 data/defaults.json */
+      /** Edit the draft in memory. Save Defaults writes data/defaults.json. */
       function applyDefaultsInput(cat, loc, curr, field, value) {
         if (!state.defaultsDraft) return;
         const ds = state.defaultsDraft.standards;
@@ -182,10 +182,10 @@
         service.updateDefaultsHint();
       }
 
-      /** 输入后刷新那一行的「与默认值不同」标记。
-       *  只替换该行的标记节点，**不重建输入框**：重建会让正在编辑的输入框被替换成新节点，
-       *  后续按键落在旧节点上（表现为数字被拼接到旧值、光标错位、输入\"没反应\"）。
-       *  el 是触发 input 事件的输入框本身，用它判断属于弹窗还是当月面板。 */
+      /** Refresh the row's difference marker after an input event.
+       *  Replace the marker node so the input being edited stays mounted.
+       *  Replacing the input would send later keystrokes to the old node and cause incorrect or lost input.
+       *  Use the input that fired the event to identify its editor. */
       function refreshRowChip(cat, loc, curr, field, el) {
         const fld = field || '';
         const input = el || document.querySelector(
@@ -199,7 +199,7 @@
         service.updateRowChip(row, html);
       }
 
-      /** 在行内放置 / 更新 / 移除「与默认值不同」标记 */
+      /** Insert, update, or remove an inline difference marker. */
       function updateRowChip(row, html) {
         const existing = row.querySelector('.chip-diff[data-action="chip"]');
         if (!html) {
@@ -214,7 +214,7 @@
         if (title) title.insertAdjacentHTML('beforeend', html);
       }
 
-      /** 把默认标准草稿的某一项还原成已保存的默认值 */
+      /** Restore a draft item to its saved default. */
       function restoreDefaultEntry(cat, loc, curr, field) {
         const draft = state.defaultsDraft;
         if (!draft) return;
@@ -229,7 +229,7 @@
         } else {
           const defVal = (((saved[cat] || {})[loc] || {})[curr]);
           if (defVal == null) {
-            // 已保存默认值里没有这一项（新增项）→ 从草稿中删除
+            // Remove a new item that is absent from the saved defaults.
             if (draft.standards[cat] && draft.standards[cat][loc]) {
               delete draft.standards[cat][loc][curr];
               if (!Object.keys(draft.standards[cat][loc]).length) delete draft.standards[cat][loc];
@@ -240,10 +240,10 @@
           }
         }
         standardsViewModule.renderStandards();
-        feedbackModule.toast('已还原为已保存的默认值（尚未保存）', 'info');
+        feedbackModule.toast('Restored the saved default. The draft has unsaved changes.', 'info');
       }
 
-      /** 打开默认预算标准弹窗（进入编辑：以服务器默认标准构造草稿） */
+      /** Open the default standards dialog with a draft based on saved defaults. */
       function openDefaultsModal() {
         state.editingDefaults = true;
         if (!state.defaultsDraft) service.beginDefaultsDraft();
@@ -257,7 +257,7 @@
         }
       }
 
-      /** 关闭默认预算标准弹窗：丢弃未保存草稿 */
+      /** Close the default standards dialog and discard its unsaved draft. */
       function closeDefaultsModal() {
         state.editingDefaults = false;
         state.defaultsDraft = null;
@@ -266,13 +266,13 @@
         travelModule.renderTravelPicker();
       }
 
-      /** 关闭前询问：有未保存改动时让用户确认 */
+      /** Confirm before closing a dialog with unsaved changes. */
       function requestCloseDefaultsModal() {
-        if (service.defaultsDraftDirty() && !confirm('默认标准有未保存的修改，关闭将丢弃这些修改。是否继续？')) return;
+        if (service.defaultsDraftDirty() && !confirm('Discard unsaved changes to the default standards and close?')) return;
         service.closeDefaultsModal();
       }
 
-      /** 同步默认预算标准弹窗的按钮显隐与提示文字 */
+      /** Update the visibility and help text of the default standards buttons. */
       function syncStandardsModeUI() {
         const open = !!state.editingDefaults;
         feedbackModule.setElVisible(sharedModule.$('#defaults-modal'), open);
@@ -283,12 +283,12 @@
         const saveBtn = sharedModule.$('#btn-save-defaults');
         if (saveBtn) {
           saveBtn.disabled = !open || runtime.defaultsSaveInFlight;
-          saveBtn.title = '把默认预算与订阅配置写入服务器 data/defaults.json（不影响当前与历史月份）';
+          saveBtn.title = 'Save default budget and subscription settings to data/defaults.json for future months.';
         }
         service.updateDefaultsHint();
       }
 
-      /** 默认标准区域的「已修改 N 处 / 尚未保存」提示 */
+      /** Unsaved change count in the default standards editor. */
       function updateDefaultsHint() {
         const hint = sharedModule.$('#defaults-hint');
         if (!hint) return;
@@ -296,25 +296,25 @@
         if (open) {
           const diffs = service.defaultsDraftDirty() ? service.countDefaultsDiffs() : 0;
           if (diffs > 0) {
-            hint.textContent = `默认标准已修改 ${diffs} 处（尚未保存）`;
+            hint.textContent = `Unsaved changes to default standards: ${diffs}`;
             hint.classList.add('dirty');
           } else {
-            hint.textContent = '默认标准与已保存值一致';
+            hint.textContent = 'Default standards match the saved settings.';
             hint.classList.remove('dirty');
           }
           return;
         }
         if (state.meta && state.meta.defaults_customized) {
-          hint.textContent = '默认标准读取自 data/defaults.json';
+          hint.textContent = 'Default standards loaded from data/defaults.json.';
         } else {
-          hint.textContent = '默认标准读取自内置出厂值';
+          hint.textContent = 'Using built-in default standards.';
         }
         hint.classList.remove('dirty');
       }
 
       function openAddStandard(category) {
         if (category !== 'variable' && category !== 'travel') {
-          feedbackModule.toast('固定预算由订阅项目月均汇总生成，请在订阅管理中新增项目', 'info');
+          feedbackModule.toast('Fixed budgets come from monthly subscription averages. Add items in Subscriptions.', 'info');
           return false;
         }
         runtime.addStdCategory = category;
@@ -323,25 +323,25 @@
         const title = sharedModule.$('#add-std-title');
         const note = sharedModule.$('#add-std-note');
         const scopeNote = runtime.addStdToDefaults
-          ? '（将加入服务器默认配置，点「保存默认配置」后生效，不影响当月）'
-          : '（仅当月生效）';
+          ? ' (for future months after you choose Save Defaults)'
+          : ' (this month only)';
         if (category === 'variable') {
-          title.textContent = runtime.addStdToDefaults ? '新建默认标准 · 定居地点' : '新建定居地点（可变预算）';
-          note.textContent = `新增一个定居地点及其每日预算（按日汇率折算人民币）${scopeNote}。`;
+          title.textContent = runtime.addStdToDefaults ? 'Add Default Residence' : 'Add Residence';
+          note.textContent = `Add a residence and its daily budget in local currency${scopeNote}. Each day is converted to CNY at its daily rate.`;
           form.innerHTML = `
-            <div class="af-row"><label>地点名称</label><input type="text" id="af-name" placeholder="如：东京" maxlength="20"></div>
-            <div class="af-row"><label>币种代码</label><input type="text" id="af-currency" placeholder="如：JPY" maxlength="6" style="text-transform:uppercase"></div>
-            <div class="af-row"><label>每日预算</label><input type="number" id="af-daily" min="0" step="0.01" placeholder="当地货币金额"></div>
-            <p class="af-hint">提示：币种为 2-6 位字母代码（如 JPY、EUR）；汇率将从 Yahoo Finance 按 币种CNY=X 获取。</p>`;
+            <div class="af-row"><label>Location Name</label><input type="text" id="af-name" placeholder="Example: Tokyo" maxlength="20"></div>
+            <div class="af-row"><label>Currency Code</label><input type="text" id="af-currency" placeholder="Example: JPY" maxlength="6" style="text-transform:uppercase"></div>
+            <div class="af-row"><label>Daily Budget</label><input type="number" id="af-daily" min="0" step="0.01" placeholder="Amount in local currency"></div>
+            <p class="af-hint">Use a 2–6 letter currency code such as JPY or EUR. Yahoo Finance supplies exchange rates using symbols such as JPYCNY=X.</p>`;
         } else if (category === 'travel') {
-          title.textContent = runtime.addStdToDefaults ? '新建默认标准 · 旅居地点' : '新建旅居地点（旅游预算）';
-          note.textContent = `新增一个旅居地点：每日预算 × 旅游天数 + 单次预算（每月一次）${scopeNote}。`;
+          title.textContent = runtime.addStdToDefaults ? 'Add Default Travel Location' : 'Add Travel Location';
+          note.textContent = `Add a travel location with a daily amount per travel day and a one-time amount per month${scopeNote}.`;
           form.innerHTML = `
-            <div class="af-row"><label>地点名称</label><input type="text" id="af-name" placeholder="如：巴黎" maxlength="20"></div>
-            <div class="af-row"><label>币种代码</label><input type="text" id="af-currency" placeholder="如：EUR" maxlength="6" style="text-transform:uppercase"></div>
-            <div class="af-row"><label>每日预算</label><input type="number" id="af-daily" min="0" step="0.01" placeholder="当地货币金额"></div>
-            <div class="af-row"><label>单次预算</label><input type="number" id="af-once" min="0" step="0.01" placeholder="每月一次的费用"></div>
-            <p class="af-hint">提示：币种为 2-6 位字母代码（如 EUR）；汇率将从 Yahoo Finance 按 币种CNY=X 获取。</p>`;
+            <div class="af-row"><label>Location Name</label><input type="text" id="af-name" placeholder="Example: Paris" maxlength="20"></div>
+            <div class="af-row"><label>Currency Code</label><input type="text" id="af-currency" placeholder="Example: EUR" maxlength="6" style="text-transform:uppercase"></div>
+            <div class="af-row"><label>Daily Budget</label><input type="number" id="af-daily" min="0" step="0.01" placeholder="Amount in local currency"></div>
+            <div class="af-row"><label>One-Time Budget</label><input type="number" id="af-once" min="0" step="0.01" placeholder="One charge per month"></div>
+            <p class="af-hint">Use a 2–6 letter currency code such as EUR. Yahoo Finance supplies exchange rates using symbols such as EURCNY=X.</p>`;
         }
         feedbackModule.setElVisible(sharedModule.$('#add-std-modal'), true);
         const first = form.querySelector('input');
@@ -360,12 +360,12 @@
         const daily = Number(val('#af-daily'));
         const once = Number(val('#af-once') || 0);
 
-        if (!name) { feedbackModule.toast('请填写地点名称', 'warn'); return; }
-        if (!/^[A-Z]{2,6}$/.test(currency)) { feedbackModule.toast('币种代码应为 2-6 位字母（如 EUR）', 'warn'); return; }
-        if (!Number.isFinite(daily) || daily < 0) { feedbackModule.toast('请填写有效的非负金额', 'warn'); return; }
+        if (!name) { feedbackModule.toast('Enter a location name.', 'warn'); return; }
+        if (!/^[A-Z]{2,6}$/.test(currency)) { feedbackModule.toast('Use a 2–6 letter currency code such as EUR.', 'warn'); return; }
+        if (!Number.isFinite(daily) || daily < 0) { feedbackModule.toast('Enter a valid non-negative amount.', 'warn'); return; }
 
         if (runtime.addStdToDefaults && state.defaultsDraft) {
-          // 目标在打开弹窗时已锁定，避免期间收起编辑区导致写错区域
+          // The target is set when the dialog opens so closing an editor cannot redirect the write.
           service.confirmAddDefaultStandard({ name, currency, daily, once });
           return;
         }
@@ -376,12 +376,12 @@
           if (!state.standards.variable[key]) state.standards.variable[key] = {};
           state.standards.variable[key][currency] = daily;
         } else if (runtime.addStdCategory === 'travel') {
-          if (!Number.isFinite(once) || once < 0) { feedbackModule.toast('请填写有效的单次预算', 'warn'); return; }
+          if (!Number.isFinite(once) || once < 0) { feedbackModule.toast('Enter a valid one-time budget.', 'warn'); return; }
           const key = service.uniqueLocationKey('trv');
           state.customLocations.push({ key, name, category: 'travel', currency });
           if (!state.standards.travel[key]) state.standards.travel[key] = {};
           state.standards.travel[key][currency] = { daily, once };
-          // 已部分勾选时，新建地点默认纳入本次计算，以便立刻出现在旅居预算表中
+          // When only some locations are selected, include the new location so it appears in the travel table.
           if (state.travelSelected instanceof Set) state.travelSelected.add(key);
         }
 
@@ -390,10 +390,10 @@
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
         service.closeAddStandard();
-        feedbackModule.toast('已新建预算标准（仅当月生效）', 'success');
+        feedbackModule.toast('Added the budget standard for this month.', 'success');
       }
 
-      /** 生成不与现有地点冲突的 key */
+      /** Generate a key that does not conflict with an existing location. */
       function uniqueLocationKey(prefix) {
         const taken = new Set(locationsModule.allLocations().map((l) => l.key));
         let key = `${prefix}_${Date.now().toString(36)}`;
@@ -402,9 +402,9 @@
         return key;
       }
 
-      /* ---------- 默认标准编辑模式下的新建 / 删除（改草稿，不落盘） ---------- */
+      /* ---------- Adding and removing entries in the default standards draft ---------- */
 
-      /** 在默认标准草稿中新建定居/旅居地点 */
+      /** Add a residence or travel location to the default standards draft. */
       function confirmAddDefaultStandard({ name, currency, daily, once }) {
         const draft = state.defaultsDraft;
         const ds = draft.standards;
@@ -415,7 +415,7 @@
           ds.variable[key] = { [currency]: daily };
           draft.locationNames[key] = name;
         } else if (runtime.addStdCategory === 'travel') {
-          if (!Number.isFinite(once) || once < 0) { feedbackModule.toast('请填写有效的单次预算', 'warn'); return; }
+          if (!Number.isFinite(once) || once < 0) { feedbackModule.toast('Enter a valid one-time budget.', 'warn'); return; }
           const key = service.uniqueLocationKey('trv');
           draft.locations.push({ key, name, category: 'travel', currency });
           ds.travel[key] = { [currency]: { daily, once } };
@@ -425,10 +425,10 @@
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
         service.closeAddStandard();
-        feedbackModule.toast('已加入默认配置（尚未保存，点「保存默认配置」生效）', 'success');
+        feedbackModule.toast('Added to the draft. Choose Save Defaults to apply it.', 'success');
       }
 
-      /** 从默认标准草稿中删除新建的地点/币种 */
+      /** Remove a new location or currency from the default standards draft. */
       function deleteCustomDefaultStandard(locOrCurr) {
         const draft = state.defaultsDraft;
         if (!draft) return;
@@ -440,10 +440,10 @@
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
-        feedbackModule.toast('已从默认标准草稿中删除（尚未保存）', 'info');
+        feedbackModule.toast('Removed from the default standards draft. The draft has unsaved changes.', 'info');
       }
 
-      /** 删除当月新建的标准（自定义定居/旅居地点、自定义固定币种） */
+      /** Remove newly added monthly standards for custom locations or fixed currencies. */
       function deleteCustomStandard(locOrCurr) {
         if (state.editingDefaults && state.defaultsDraft) {
           service.deleteCustomDefaultStandard(locOrCurr);
@@ -462,7 +462,7 @@
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
-        feedbackModule.toast('已删除该新建标准（仅当月）', 'info');
+        feedbackModule.toast('Deleted the standard for this month.', 'info');
       }
 
       function snapshotLocationNames() {
@@ -479,7 +479,7 @@
         return names;
       }
 
-      /** 应用服务器返回的新默认标准：只刷新默认标准基准与草稿，绝不改动当月数值 */
+      /** Refresh the defaults baseline and draft from the server. Monthly amounts stay in their snapshot. */
       function refreshDefaultsAfterServerChange(meta) {
         state.meta = meta;
         const wasOpen = !!state.editingDefaults;
@@ -492,22 +492,22 @@
         travelModule.renderTravelPicker();
       }
 
-      /** 把草稿里的默认标准提交到服务器（data/defaults.json），不影响当月与已保存月份 */
+      /** Save the draft to data/defaults.json for future months. */
       async function saveDefaultStandardsToServer() {
         if (runtime.defaultsSaveInFlight) return;
         if (!state.editingDefaults || !state.defaultsDraft) {
-          feedbackModule.toast('请先用上下文栏「⚙ 默认预算标准」按钮打开默认配置弹窗', 'warn');
+          feedbackModule.toast('Open the dialog with Default Standards first.', 'warn');
           return;
         }
         const draft = state.defaultsDraft.standards;
         if (!Object.keys(draft.variable || {}).length) {
-          feedbackModule.toast('默认标准至少需要一个定居地点', 'warn');
+          feedbackModule.toast('Default standards need at least one residence.', 'warn');
           return;
         }
         const diffs = service.countDefaultsDiffs();
-        if (!diffs) { feedbackModule.toast('默认标准没有改动', 'info'); return; }
-        if (!confirm(`将把默认预算与订阅配置写入服务器 data/defaults.json（共 ${diffs} 处改动）。`
-          + '之后的新月份会使用这套默认值；既有月份已各自持有完整快照，不会被改动。是否继续？')) return;
+        if (!diffs) { feedbackModule.toast('There are no changes to save.', 'info'); return; }
+        if (!confirm(`Save ${diffs} changes to default budget and subscription settings in data/defaults.json? `
+          + 'New months will use these defaults. Saved months will keep their snapshots.')) return;
         const defaultsPayload = sharedModule.deepClone({
           base_revision: state.meta.defaults_revision,
           variable: draft.variable,
@@ -520,18 +520,18 @@
         });
         runtime.defaultsSaveInFlight = true;
         service.syncStandardsModeUI();
-        feedbackModule.setLoading(true, '正在保存默认配置…');
+        feedbackModule.setLoading(true, 'Saving defaults…');
         try {
           const meta = await apiModule.api('/api/defaults', {
             method: 'POST',
             body: defaultsPayload,
           });
           service.refreshDefaultsAfterServerChange(meta);
-          feedbackModule.toast('已保存默认预算与订阅配置（当月预算保持不变）', 'success');
+          feedbackModule.toast('Saved default budget and subscription settings for future months.', 'success');
         } catch (err) {
           let latestMeta = null;
           try { latestMeta = await apiModule.api('/api/meta', { timeout: 15000 }); }
-          catch (_) { /* 响应不确定时不能猜测服务器是否已应用 */ }
+          catch (_) { /* An uncertain response leaves the server state unknown. */ }
           if (latestMeta && latestMeta.defaults_revision !== defaultsPayload.base_revision) {
             const matchesDraft = service.countStandardsDiffs(
               draft, latestMeta.default_standards,
@@ -541,13 +541,13 @@
             ) === 0;
             if (matchesDraft) {
               service.refreshDefaultsAfterServerChange(latestMeta);
-              feedbackModule.toast('服务器已保存默认配置；已核对最新版本', 'success');
+              feedbackModule.toast('Verified the latest default settings are saved.', 'success');
             } else {
-              // 另一标签页已推进 revision。保留本页草稿，刷新基线后
-              // 下一次点击保存会使用新 revision，不会永久重复 409。
+              // Another tab advanced the revision. Keep the local draft and refresh the baseline so
+              // the next save uses the latest revision.
               state.meta = latestMeta;
               standardsViewModule.renderStandards();
-              feedbackModule.toast('默认配置已被另一标签页修改；已刷新版本基线，本页草稿仍保留，请核对后再次保存', 'warn');
+              feedbackModule.toast('Another tab changed the defaults. The draft is still here. Review it and save again.', 'warn');
             }
           } else {
             feedbackModule.toast(err.message, 'error');
@@ -568,16 +568,16 @@
       }
 
       async function restoreFactoryDefaults() {
-        if (!confirm('将删除 data/defaults.json，把服务器默认标准恢复为内置出厂值。'
-          + '当前月份的预算数值不会被改动（如需按出厂值重算，请点「恢复默认」）。是否继续？')) return;
-        feedbackModule.setLoading(true, '正在恢复出厂默认…');
+        if (!confirm('Delete data/defaults.json and restore the built-in defaults? '
+          + 'The current month keeps its values. Choose Restore Defaults to apply the built-in values to it.')) return;
+        feedbackModule.setLoading(true, 'Restoring factory defaults…');
         try {
           const meta = await apiModule.api('/api/defaults/reset', {
             method: 'POST',
             body: { base_revision: state.meta.defaults_revision },
           });
           service.refreshDefaultsAfterServerChange(meta);
-          feedbackModule.toast('已恢复出厂默认预算标准（当月预算保持不变）', 'info');
+          feedbackModule.toast('Restored factory defaults for future months.', 'info');
         } catch (err) {
           feedbackModule.toast(err.message, 'error');
         } finally {
@@ -585,7 +585,7 @@
         }
       }
 
-      /** 当月数值改回当前生效的默认标准（显式操作，只影响本月） */
+      /** Explicitly restore the active defaults to this month. */
       function resetMonthToDefaults() {
         standardsModule.resetStandardsToDefault();
         subscriptionsModule.syncCurrentMonth();
@@ -595,7 +595,7 @@
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
-        feedbackModule.toast('本月预算已改回当前默认标准（含清除本月新建项）', 'info');
+        feedbackModule.toast('Restored the current defaults for this month and removed its custom entries.', 'info');
       }
 
       Object.assign(service, {

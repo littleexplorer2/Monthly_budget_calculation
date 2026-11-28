@@ -1,4 +1,4 @@
-"""最新完整数据备份、保留策略与显式恢复输入的公开入口。"""
+"""Public interface for state backups."""
 
 from .service import (
     BACKUP_DATA_FILES,

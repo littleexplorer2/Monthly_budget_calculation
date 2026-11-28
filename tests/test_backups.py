@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""最新完整备份的命名、保留边界与生命周期接线。"""
+"""Test backup naming, retention boundaries, and shutdown integration."""
 
 import datetime as dt
 import json
@@ -59,7 +59,7 @@ class BackupServiceTests(unittest.TestCase):
                 re.compile(r"^2026-11-01_14-15-16\.123_UTC\+0800_run-01234567$"),
             )
             self.assertNotEqual(first, second)
-            self.assertFalse(first.exists(), "新完整快照验真后应删除旧的已识别快照")
+            self.assertFalse(first.exists(), "A verified new snapshot should retire an older recognized snapshot")
             self.assertEqual(first_state, b'{"schemaVersion":2,"revision":10}\n')
             self.assertEqual((second / "data" / "global.json").read_bytes(), b'{"schemaVersion":2,"revision":11}\n')
             self.assertFalse((second / "data" / "rates").exists())
@@ -83,7 +83,7 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "DATA_DIR", data),
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
-                with self.assertRaisesRegex(ValueError, "拒绝备份损坏的 JSON"):
+                with self.assertRaisesRegex(ValueError, "Cannot back up corrupt JSON"):
                     backup_service.create_data_backup(
                         normalize_document=v2.normalize_snapshot_document,
                         reason="invalid-json",
@@ -161,7 +161,7 @@ class BackupServiceTests(unittest.TestCase):
             self.assertEqual(row["createdAt"], json.loads(
                 (snapshot / "manifest.json").read_text(encoding="utf-8")
             )["createdAt"])
-            self.assertIn("人工回滚", row["error"])
+            self.assertIn("Restore a legacy v1 snapshot manually", row["error"])
 
     def test_empty_state_does_not_replace_existing_complete_restore_point(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -318,7 +318,7 @@ class BackupServiceTests(unittest.TestCase):
                 acquired = state_lock.acquire(timeout=0.05)
                 if acquired:
                     state_lock.release()
-                self.assertFalse(acquired, "清单发布前不得释放状态锁让较新捕获插队")
+                self.assertFalse(acquired, "Hold the state lock until publication so a newer capture cannot publish first")
                 allow_publish.set()
                 worker.join(2)
             self.assertFalse(worker.is_alive())
@@ -343,11 +343,11 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 catalog = backup_service.list_data_backups()
-                with self.assertRaisesRegex(ValueError, "path 必须是字符串"):
+                with self.assertRaisesRegex(ValueError, r"\.path must be a string"):
                     backup_service.load_restore_snapshot("bad-path", normalize_document=v2.normalize_snapshot_document)
             self.assertEqual(len(catalog["backups"]), 1)
             self.assertEqual(catalog["backups"][0]["kind"], "damaged-manifest")
-            self.assertIn("path 必须是字符串", catalog["backups"][0]["error"])
+            self.assertIn(".path must be a string", catalog["backups"][0]["error"])
 
     def test_catalog_defers_same_length_payload_tamper_until_explicit_restore(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -371,7 +371,7 @@ class BackupServiceTests(unittest.TestCase):
                 row = backup_service.list_data_backups()["backups"][0]
                 self.assertTrue(row["restorable"])
                 self.assertEqual(row["verification"], "restore-time")
-                with self.assertRaisesRegex(ValueError, "摘要不匹配"):
+                with self.assertRaisesRegex(ValueError, "The digest for backup file .* does not match"):
                     backup_service.load_restore_snapshot(snapshot.name, normalize_document=v2.normalize_snapshot_document)
             self.assertEqual(global_file.read_text(encoding="utf-8"),
                              '{"schemaVersion":2,"revision":0}\n')

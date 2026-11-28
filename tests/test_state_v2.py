@@ -28,8 +28,8 @@ def _defaults_snapshot(*, configured: bool = True) -> dict:
             "appliesTo": {"Mainland": True, "Overseas": True},
         }],
         "subscriptions_configured": configured,
-        "location_names": {"Shenzhen": "深圳", "Shanghai": "上海"},
-        "currency_names": {"CNY": "人民币", "USD": "美元"},
+        "location_names": {"Shenzhen": "Test Residence", "Shanghai": "Test Travel Location"},
+        "currency_names": {"CNY": "Test Chinese Yuan", "USD": "Test US Dollar"},
         "customized": configured,
         "load_error": None,
         "revision": "0" * 64,
@@ -97,7 +97,7 @@ class StateV2Tests(unittest.TestCase):
             "itineraryByMonth", "optionsByMonth", "subscriptionsByMonth",
         ])
         self.assertEqual(report["months"][0]["output"]["itineraryLocations"], 1)
-        self.assertTrue(list(self.backups.iterdir()), "迁移前必须创建不可变备份")
+        self.assertTrue(list(self.backups.iterdir()), "Migration requires an immutable pre-migration backup")
         checkpoint = Path(report["postMigrationCheckpoint"])
         self.assertTrue(checkpoint.is_dir())
         checkpoint_row = next(
@@ -127,11 +127,11 @@ class StateV2Tests(unittest.TestCase):
 
         april, _ = v2.ensure_month("2026-04")
         item = april["subscriptions"]["items"][0]
-        self.assertEqual(item["amount"], 8.0, "新月份重新使用目录标准金额")
+        self.assertEqual(item["amount"], 8.0, "A new month uses the catalog's standard amount")
         self.assertEqual(item["appliesTo"], {"Mainland": False, "Overseas": True})
 
-        # 普通 PUT 已落盘、但响应尚未返回时，关闭页会用旧 base_revision
-        # 重放相同实体。这应是幂等成功，不能阻止最后一个标签页退出。
+        # A PUT may have reached disk without returning before the close request
+        # resends the same entity at an older revision. That retry must succeed idempotently.
         with mock.patch.object(v2.storage, "atomic_write_text") as atomic_write:
             replayed = v2.save_month("2026-03", changed, base_revision=march["revision"])
         self.assertEqual(replayed, saved)
@@ -191,7 +191,7 @@ class StateV2Tests(unittest.TestCase):
         atomic_write.assert_not_called()
 
     def test_ensure_rejects_defaults_revision_that_changed_after_confirmation(self):
-        with self.assertRaisesRegex(v2.app_defaults.DefaultsRevisionConflict, "发生变化"):
+        with self.assertRaisesRegex(v2.app_defaults.DefaultsRevisionConflict, "changed after you confirmed the new month"):
             v2.ensure_month("2026-03", expected_defaults_revision="f" * 64)
         self.assertFalse((v2.MONTHS_DIR / "2026-03.json").exists())
 
@@ -202,16 +202,16 @@ class StateV2Tests(unittest.TestCase):
         else:
             year, month = today.year, today.month + 1
         key = f"{year:04d}-{month:02d}"
-        with self.assertRaisesRegex(ValueError, "未来月份"):
+        with self.assertRaisesRegex(ValueError, "future month"):
             v2.ensure_month(key)
         self.assertFalse((v2.MONTHS_DIR / f"{key}.json").exists())
 
     def test_corrupt_defaults_block_new_month_and_v1_migration(self):
-        with mock.patch.object(v2.app_defaults, "defaults_load_error", return_value="损坏"):
-            with self.assertRaisesRegex(ValueError, "拒绝用出厂值"):
+        with mock.patch.object(v2.app_defaults, "defaults_load_error", return_value="Corrupt defaults"):
+            with self.assertRaisesRegex(ValueError, "New months need valid default settings"):
                 v2.ensure_month("2026-03")
             v2.APP_STATE_FILE.write_text(json.dumps({"version": 1}), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "迁移已中止"):
+            with self.assertRaisesRegex(ValueError, "Migration stopped without replacing user defaults"):
                 v2.migrate_v1_to_v2()
         self.assertTrue(v2.APP_STATE_FILE.exists())
         self.assertFalse(v2.GLOBAL_STATE_FILE.exists())
@@ -225,15 +225,15 @@ class StateV2Tests(unittest.TestCase):
     def test_incomplete_writes_leave_saved_documents_untouched(self):
         month, _ = v2.ensure_month("2026-03")
         global_state = v2.load_global()
-        with self.assertRaisesRegex(ValueError, "缺少字段"):
+        with self.assertRaisesRegex(ValueError, "Required fields are missing while saving"):
             v2.save_month("2026-03", {"standards": month["standards"]}, base_revision=month["revision"])
-        with self.assertRaisesRegex(ValueError, "缺少字段"):
+        with self.assertRaisesRegex(ValueError, "Required fields are missing while saving"):
             v2.save_global({}, base_revision=global_state["revision"])
         self.assertEqual(v2.load_month("2026-03"), month)
         self.assertEqual(v2.load_global(), global_state)
 
     def test_invalid_itinerary_month_key_is_rejected_in_migration(self):
-        with self.assertRaisesRegex(ValueError, "itineraryByMonth 月份无效"):
+        with self.assertRaisesRegex(ValueError, "itineraryByMonth has an invalid month"):
             v2._build_migration_documents({"itineraryByMonth": {"2026-13": {}}})
 
     def test_new_month_snapshot_includes_builtin_display_names(self):
@@ -270,7 +270,7 @@ class StateV2Tests(unittest.TestCase):
         changed["options"]["region"] = "Overseas"
         saved = v2.save_month("2026-03", changed, base_revision=with_result["revision"])
         self.assertTrue(saved["result"]["stale"])
-        self.assertIn("重新计算", saved["result"]["staleReason"])
+        self.assertIn("Recalculate the budget", saved["result"]["staleReason"])
 
     def test_delete_is_durable_until_explicit_ensure(self):
         month, _ = v2.ensure_month("2026-03")
@@ -310,7 +310,7 @@ class StateV2Tests(unittest.TestCase):
         }
         source_bytes = (json.dumps(source, ensure_ascii=False) + "\n").encode("utf-8")
         v2.APP_STATE_FILE.write_bytes(source_bytes)
-        with self.assertRaisesRegex(ValueError, "同时分配"):
+        with self.assertRaisesRegex(ValueError, "is assigned to both"):
             v2.migrate_v1_to_v2()
         self.assertEqual(v2.APP_STATE_FILE.read_bytes(), source_bytes)
         self.assertFalse(v2.GLOBAL_STATE_FILE.exists())
@@ -341,7 +341,7 @@ class StateV2Tests(unittest.TestCase):
         source_bytes = (json.dumps(source) + "\n").encode("utf-8")
         v2.APP_STATE_FILE.write_bytes(source_bytes)
 
-        with self.assertRaisesRegex(ValueError, "无法迁移的未知字段.*userNote"):
+        with self.assertRaisesRegex(ValueError, "unknown fields that cannot be migrated.*userNote"):
             v2.migrate_v1_to_v2()
 
         self.assertEqual(v2.APP_STATE_FILE.read_bytes(), source_bytes)
@@ -353,7 +353,7 @@ class StateV2Tests(unittest.TestCase):
             with self.subTest(version=version):
                 source_bytes = (json.dumps({"version": version}) + "\n").encode("utf-8")
                 v2.APP_STATE_FILE.write_bytes(source_bytes)
-                with self.assertRaisesRegex(ValueError, "version 仅支持"):
+                with self.assertRaisesRegex(ValueError, r"app-state\.version must be absent or the integer 1"):
                     v2.migrate_v1_to_v2()
                 self.assertEqual(v2.APP_STATE_FILE.read_bytes(), source_bytes)
                 self.assertFalse(v2.GLOBAL_STATE_FILE.exists())
@@ -373,7 +373,7 @@ class StateV2Tests(unittest.TestCase):
         source_bytes = (json.dumps(source) + "\n").encode("utf-8")
         v2.APP_STATE_FILE.write_bytes(source_bytes)
 
-        with self.assertRaisesRegex(ValueError, "残留 v1 与已发布 v2 不一致"):
+        with self.assertRaisesRegex(ValueError, "The remaining v1 and the published v2 state differ"):
             v2.migrate_v1_to_v2()
 
         self.assertEqual(v2.APP_STATE_FILE.read_bytes(), source_bytes)
@@ -406,7 +406,7 @@ class StateV2Tests(unittest.TestCase):
         report = json.loads(Path(result["report"]).read_text(encoding="utf-8"))
         self.assertEqual(report["months"][0]["sourceFields"], ["itineraryByMonth"])
         pre_backup = Path(report["preMigrationBackup"])
-        self.assertFalse(pre_backup.exists(), "事务提交后迁移前快照应按单份保留策略退休")
+        self.assertFalse(pre_backup.exists(), "After commit, retention should retire the pre-migration snapshot")
         self.assertTrue(Path(report["postMigrationCheckpoint"]).is_dir())
         self.assertEqual(len(list(self.backups.iterdir())), 1)
         self.assertFalse(result["backupRetention"]["cleanupPending"])
@@ -464,7 +464,7 @@ class StateV2Tests(unittest.TestCase):
         report = json.loads(Path(result["report"]).read_text(encoding="utf-8"))
         self.assertEqual(report["preMigrationBackup"], original_pre)
         self.assertEqual(report["postMigrationCheckpoint"], original_post)
-        self.assertEqual(backup_count, 2, "事务未提交时须同时保留迁移前与迁移后检查点")
+        self.assertEqual(backup_count, 2, "Before commit, keep both pre-migration and post-migration checkpoints")
         self.assertEqual(len(list(self.backups.iterdir())), 1)
         self.assertFalse(pending_path.exists())
 
@@ -511,7 +511,7 @@ class StateV2Tests(unittest.TestCase):
         conflict_target = v2.LEGACY_DATA_DIR / f"app-state.v1-{source_hash[:16]}.json"
         conflict_target.write_bytes(b"different")
         v2.APP_STATE_FILE.write_bytes(conflict_payload)
-        with self.assertRaisesRegex(ValueError, "归档冲突"):
+        with self.assertRaisesRegex(ValueError, "Legacy archive conflict"):
             v2._archive_legacy(conflict_payload, source_hash)
         self.assertEqual(v2.APP_STATE_FILE.read_bytes(), conflict_payload)
 
@@ -522,7 +522,7 @@ class StateV2Tests(unittest.TestCase):
             "Shenzhen": [{"start": "2026-03-01", "end": "2026-03-02"}],
             "Shanghai": [{"start": "2026-03-02", "end": "2026-03-03"}],
         }
-        with self.assertRaisesRegex(ValueError, "同时分配"):
+        with self.assertRaisesRegex(ValueError, "is assigned to both"):
             v2.save_month("2026-03", candidate, base_revision=document["revision"])
 
     def test_selection_does_not_advance_business_revision(self):
@@ -617,9 +617,9 @@ class StateV2Tests(unittest.TestCase):
         self.assertEqual(current["options"]["region"], "Mainland")
         self.assertGreater(current["revision"], march["revision"])
         self.assertTrue(current["result"]["stale"])
-        self.assertIn("备份恢复", current["result"]["staleReason"])
+        self.assertIn("Restored from backup", current["result"]["staleReason"])
         self.assertFalse(Path(restored["preRestoreBackup"]).exists())
-        self.assertFalse(snapshot.exists(), "恢复提交后恢复源应由新当前快照取代")
+        self.assertFalse(snapshot.exists(), "After restore commits, retire the source snapshot in favor of the new backup")
         self.assertTrue(Path(restored["postRestoreBackup"]).is_dir())
         self.assertEqual(len(list(self.backups.iterdir())), 1)
         self.assertFalse(restored["backupRetention"]["cleanupPending"])
@@ -658,7 +658,7 @@ class StateV2Tests(unittest.TestCase):
         extra.write_bytes(b"fixture metadata")
         snapshot = v2.create_backup(reason="normal-shutdown")
         self.assertFalse((snapshot / "data" / "months" / extra.name).exists())
-        with self.assertRaisesRegex(ValueError, "额外文件"):
+        with self.assertRaisesRegex(ValueError, "The months directory contains extra files"):
             v2.clear_all(user_confirmed=True, global_revision=v2.load_global()["revision"],
                          month_revisions={"2026-03": month["revision"]})
         self.assertEqual(extra.read_bytes(), b"fixture metadata")
@@ -716,7 +716,7 @@ class StateV2Tests(unittest.TestCase):
             if path.is_relative_to(self.backups):
                 parts = path.relative_to(self.backups).parts
                 if len(parts) >= 3 and not parts[0].startswith(".") and parts[1] == "data":
-                    raise AssertionError(f"历史备份被打开：{path}")
+                    raise AssertionError(f"Unexpected historical backup read at {path}")
             return open_file(path, *args, **kwargs)
 
         with mock.patch.object(Path, "open", block_published_payload):
@@ -749,7 +749,7 @@ class StateV2Tests(unittest.TestCase):
         path.write_text(json.dumps(manifest), encoding="utf-8")
         v2.create_backup(reason="next")
         self.assertTrue(old.is_dir())
-        with self.assertRaisesRegex(ValueError, "清单与发布时的摘要"):
+        with self.assertRaisesRegex(ValueError, "The backup manifest does not match the digest recorded at publication"):
             v2.restore_backup(backup_id=old.name, base_token=v2.list_backups()["currentToken"], user_confirmed=True)
 
     def test_same_length_damage_keeps_old_snapshot_and_reports_pending(self):

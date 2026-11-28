@@ -1,4 +1,4 @@
-"""应用配置公开入口。"""
+"""Public interface for application configuration."""
 
 from .paths import (
     BACKUP_DIR, BASE_DIR, DATA_DIR, GLOBAL_STATE_FILE, LEGACY_DATA_DIR,

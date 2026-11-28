@@ -1,4 +1,4 @@
-"""repository 模块公开入口。"""
+"""Public interface for repository uploads."""
 
 from .service import (
     _repository_upload_lock as repository_upload_lock,

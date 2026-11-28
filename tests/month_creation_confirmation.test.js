@@ -29,7 +29,7 @@ function cachedEntity(month) {
   };
 }
 
-test('初始化和渲染空白月份不会静默创建任何月份实体', async () => {
+test('Initializing and displaying a blank month keeps it unsaved', async () => {
   const { app, requests } = createApp();
   await app.init();
 
@@ -39,7 +39,7 @@ test('初始化和渲染空白月份不会静默创建任何月份实体', async
   )), false);
 });
 
-test('空白当前月的第一次编辑也必须确认，取消后丢弃 revision=0 草稿', async () => {
+test('The first edit in a blank month requires confirmation and Cancel discards the revision 0 draft', async () => {
   const prompts = [];
   const { app, requests } = createApp({
     confirm: (message) => { prompts.push(message); return false; },
@@ -49,7 +49,7 @@ test('空白当前月的第一次编辑也必须确认，取消后丢弃 revisio
   app.addRange('Shenzhen', '2026-09-01', '2026-09-02');
   await wait(450);
 
-  assert.deepEqual(prompts, ['是否要新增2026年09月的预算数据？']);
+  assert.deepEqual(prompts, ['Create budget data for 2026-09?']);
   assert.equal(app.state.monthsByKey['2026-09'], undefined);
   assert.equal(requests.some((request) => request.url === '/api/months/2026-09/ensure'), false);
   assert.equal(requests.some((request) => (
@@ -57,7 +57,7 @@ test('空白当前月的第一次编辑也必须确认，取消后丢弃 revisio
   )), false);
 });
 
-test('服务器恢复后会提示并重新同步故障期间保存在浏览器的 v2 字段修改', async () => {
+test('After the server returns, offer to sync v2 field edits saved in the browser during the outage', async () => {
   const local = defaultStateFixture();
   local.months['2026-09'] = cachedEntity('2026-09');
   local.dirty = { months: { '2026-09': ['itinerary'] }, global: [] };
@@ -75,7 +75,7 @@ test('服务器恢复后会提示并重新同步故障期间保存在浏览器�
   )), true);
 });
 
-test('切换到没有数据的月份前显示确认，取消后不切月也不创建数据', async () => {
+test('Confirm before switching to an empty month and stay on the original month after Cancel', async () => {
   const prompts = [];
   const { app, requests } = createApp({
     confirm: (message) => { prompts.push(message); return false; },
@@ -85,14 +85,14 @@ test('切换到没有数据的月份前显示确认，取消后不切月也不�
   const changed = await app.changeMonth(1);
 
   assert.equal(changed, false);
-  assert.deepEqual(prompts, ['是否要新增2026年10月的预算数据？']);
+  assert.deepEqual(prompts, ['Create budget data for 2026-10?']);
   assert.equal(app.state.year, 2026);
   assert.equal(app.state.month, 9);
   assert.deepEqual(Object.keys(app.state.monthsByKey), []);
   assert.equal(requests.some((request) => request.url.endsWith('/ensure')), false);
 });
 
-test('确认新增月份后才调用 ensure 并接收完整目标月实体', async () => {
+test('Call ensure after creation is confirmed and receive the complete target month record', async () => {
   const prompts = [];
   const { app, requests } = createApp({
     confirm: (message) => { prompts.push(message); return true; },
@@ -102,17 +102,17 @@ test('确认新增月份后才调用 ensure 并接收完整目标月实体', asy
   const changed = await app.changeMonth(1);
 
   assert.equal(changed, true);
-  assert.deepEqual(prompts, ['是否要新增2026年10月的预算数据？']);
+  assert.deepEqual(prompts, ['Create budget data for 2026-10?']);
   assert.equal(app.state.month, 10);
   assert.equal(app.state.monthsByKey['2026-10'].revision, 1);
   assert.equal(app.state.monthsByKey['2026-10'].standards._snapshot, true);
-  assert.equal(app.state.monthsByKey['2026-09'], undefined, '空白来源月不应因离开而创建');
+  assert.equal(app.state.monthsByKey['2026-09'], undefined, 'Leaving a blank month should keep it unsaved');
   assert.equal(requests.some((request) => (
     request.url === '/api/months/2026-10/ensure' && request.method === 'POST'
   )), true);
 });
 
-test('已有月份实体直接切换，不重复询问新增', async () => {
+test('Switch directly to an existing month', async () => {
   const state = {
     version: 1, year: 2026, month: 9,
     resultsByMonth: { '2026-10': { summary: { '总预算(人民币)': 123 } } },

@@ -50,7 +50,7 @@ async function initializedApp(options = {}) {
   return created;
 }
 
-test('全年行情展示实际 Close 年平均、观测日数量和覆盖日期', async () => {
+test('Annual rates show the mean of trading-day closes, observation counts, and date range', async () => {
   const year = new Date().getFullYear();
   const fixture = annualRatesFixture(year);
   const { doc, app, requests } = await initializedApp({ annualRates: fixture });
@@ -58,29 +58,29 @@ test('全年行情展示实际 Close 年平均、观测日数量和覆盖日期'
   app.state.annualYear = year;
   app.renderAnnualBudget();
   const yearOptions = doc.querySelectorAll('#annual-year option').map((option) => option.getAttribute('value'));
-  assert.ok(yearOptions.includes(String(year - 1)), '全新状态也应允许首次创建历史年度预算');
-  assert.ok(yearOptions.includes('2000'), '年份选择范围应与后端支持下限一致');
+  assert.ok(yearOptions.includes(String(year - 1)), 'New profiles can create a budget for a past year');
+  assert.ok(yearOptions.includes('2000'), 'The year picker should include the earliest supported year');
   await app.loadAnnualRates();
 
   const usd = annualRow(doc, 'USD');
-  assert.ok(usd, '应按后端币种注册表渲染 USD 行');
+  assert.ok(usd, 'The currency registry includes a USD row');
   assert.equal(usd.querySelector('[data-annual-rate]').textContent, '7.123456');
-  assert.match(usd.textContent, /187 日/, '应显示实际 Close 观测数，不应补齐非交易日');
+  assert.match(usd.textContent, /187 days/, 'Count observed closes on trading days only');
   assert.match(doc.querySelector('#annual-budget-range').textContent, new RegExp(`${year}-01-01`));
   assert.match(doc.querySelector('#annual-budget-range').textContent, new RegExp(`${year}-09-25`));
-  assert.match(doc.querySelector('#annual-budget-note').textContent, /Close/);
+  assert.match(doc.querySelector('#annual-budget-note').textContent, /closing rates from trading days only/);
 
   const request = requests.find((item) => item.url.startsWith('/api/annual-rates?'));
-  assert.ok(request, '应请求年度收盘汇率接口');
+  assert.ok(request, 'Fetch annual closing rates');
   assert.equal(request.method, 'GET');
   assert.match(request.url, new RegExp(`year=${year}`));
   assert.match(decodeURIComponent(request.url), /currencies=CNY,HKD,USD/);
-  assert.equal(doc.querySelectorAll('#annual-budget-rows tr').length, 3, '全年预算只显示 CNY / HKD / USD');
+  assert.equal(doc.querySelectorAll('#annual-budget-rows tr').length, 3, 'The annual budget shows only CNY, HKD, and USD');
   assert.equal(annualRow(doc, 'THB'), null);
   assert.equal(annualRow(doc, 'TWD'), null);
 });
 
-test('全年金额输入不重建节点、不丢焦点，并使旧结果失效', async () => {
+test('Editing an annual amount keeps the focused input and invalidates the old result', async () => {
   const year = new Date().getFullYear();
   const { doc, app, requests } = await initializedApp({ annualRates: annualRatesFixture(year) });
   app.state.annualYear = year;
@@ -99,30 +99,46 @@ test('全年金额输入不重建节点、不丢焦点，并使旧结果失效',
     typed += digit;
     input.value = typed;
     input.dispatchEvent({ type: 'input', bubbles: true, target: input });
-    assert.equal(annualInput(doc, 'USD'), input, '输入过程不得替换输入框节点');
-    assert.equal(doc.activeElement, input, '输入过程必须保持焦点');
+    assert.equal(annualInput(doc, 'USD'), input, 'Keep the same input node while typing');
+    assert.equal(doc.activeElement, input, 'Keep the input focused while typing');
   }
 
   assert.equal(app.state.annualBudgetsByYear[String(year)].USD, 2500);
   assert.equal(app.state.annualResultsByYear[String(year)].stale, true,
-    '金额修改后应保留可持久化的过期标记，避免空映射合并时旧结果复活');
-  assert.equal(doc.querySelector('#annual-budget-status').textContent, '待重新计算');
+    'Mark the result stale so an empty merge cannot restore the old total');
+  assert.equal(doc.querySelector('#annual-budget-status').textContent, 'Recalculate');
   assert.equal(doc.querySelector('#annual-budget-total').textContent, '¥ —');
 
   await sleep(350);
   const stateWrite = [...requests].reverse()
     .find((item) => item.url === '/api/global' && item.method === 'PUT');
-  assert.ok(stateWrite, '输入变更应触发统一状态 PUT');
+  assert.ok(stateWrite, 'An amount edit should trigger the shared state PUT');
   assert.equal(stateWrite.body.data.annualResultsByYear[String(year)].stale, true,
-    '过期标记必须进入统一状态 PUT，而不是发送无法表达删除的空映射');
+    'The state PUT must include the stale flag because an empty map keeps the previous result');
   const roundTrip = JSON.parse(JSON.stringify(app.snapshotBundle()));
   app.applyBundle(roundTrip);
   app.state.annualYear = year;
   app.renderAnnualBudget();
-  assert.equal(doc.querySelector('#annual-budget-total').textContent, '¥ —', '重载后不得恢复旧总额');
+  assert.equal(doc.querySelector('#annual-budget-total').textContent, '¥ —', 'Reload should keep the old total hidden');
 });
 
-test('POST 计算后渲染总额，并通过唯一 state PUT 保存紧凑年度状态', async () => {
+test('Display the legacy annual mismatch reason in English while preserving the saved text', async () => {
+  const year = new Date().getFullYear();
+  const { doc, app } = await initializedApp({ annualRates: annualRatesFixture(year) });
+  const staleReason = '年度结果与当前三币种输入不一致，请重新计算';
+  app.state.annualYear = year;
+  app.state.annualResultsByYear[String(year)] = { stale: true, staleReason };
+
+  app.renderAnnualBudget();
+
+  assert.equal(
+    doc.querySelector('#annual-budget-meta').textContent,
+    'The annual result no longer matches the three currency amounts. Recalculate to update.',
+  );
+  assert.equal(app.snapshotBundle().global.annualResultsByYear[String(year)].staleReason, staleReason);
+});
+
+test('Render the calculated total after the POST and save the compact result through the state PUT', async () => {
   const year = new Date().getFullYear();
   const averages = { CNY: 1, HKD: 0.912345, USD: 7.123456, TWD: 0.223344, THB: 0.201234 };
   const { doc, app, requests } = await initializedApp({
@@ -168,29 +184,29 @@ test('POST 计算后渲染总额，并通过唯一 state PUT 保存紧凑年度�
   assert.equal(calculateRequest.body.year, year);
   assert.equal(calculateRequest.body.amounts.CNY, 1000);
   assert.equal(calculateRequest.body.amounts.USD, 1000);
-  assert.equal(calculateRequest.body.amounts.HKD, 0, '未填写币种应以 0 参与规范化请求');
+  assert.equal(calculateRequest.body.amounts.HKD, 0, 'Amounts omitted by the user default to zero in the normalized request');
 
   assert.equal(doc.querySelector('#annual-budget-total').textContent, '¥ 8,123.46');
   assert.equal(annualRow(doc, 'USD').querySelector('[data-annual-cny]').textContent, '¥ 7,123.46');
   assert.equal(app.state.annualBudgetsByYear[String(year)].USD, 1000);
   assert.equal(app.state.annualResultsByYear[String(year)].summary['全年预算合计(人民币)'], 8123.46);
-  assert.equal('series' in app.state.annualResultsByYear[String(year)], false, '原始行情不得进状态');
-  assert.equal('rates' in app.state.annualResultsByYear[String(year)], false, '原始汇率不得进状态');
+  assert.equal('series' in app.state.annualResultsByYear[String(year)], false, 'Exclude raw quotes from saved state');
+  assert.equal('rates' in app.state.annualResultsByYear[String(year)], false, 'Exclude raw rates from saved state');
 
   const stateWrites = requests.filter((item) => item.url === '/api/global' && item.method === 'PUT');
-  assert.equal(stateWrites.length, 1, '显式计算应只产生一次最终状态 PUT');
+  assert.equal(stateWrites.length, 1, 'An explicit calculation should send one final state PUT');
   const saved = stateWrites[0].body.data;
   assert.equal(saved.annualBudgetsByYear[String(year)].USD, 1000);
   assert.equal(saved.annualResultsByYear[String(year)].summary['全年预算合计(人民币)'], 8123.46);
   assert.equal('series' in saved.annualResultsByYear[String(year)], false);
   assert.equal('rates' in saved.annualResultsByYear[String(year)], false);
   for (const field of ['itinerary', 'options', 'standards', 'subscriptions', 'result']) {
-    assert.equal(field in saved, false, `纯年度保存不应夹带月度字段 ${field}`);
+    assert.equal(field in saved, false, `Annual saves should exclude the monthly ${field} field`);
   }
   assert.deepEqual(JSON.parse(JSON.stringify(app.snapshotBundle().global.annualBudgetsByYear[String(year)])), saved.annualBudgetsByYear[String(year)]);
 });
 
-test('切换年份时会发起新行情请求，且在途的旧年响应不得覆盖新年', async () => {
+test('Changing the year requests new rates and ignores the previous in-flight response', async () => {
   const currentYear = new Date().getFullYear();
   const nextYear = currentYear - 1;
   const resolvers = new Map();
@@ -205,23 +221,23 @@ test('切换年份时会发起新行情请求，且在途的旧年响应不得�
   app.state.annualBudgetsByYear[String(nextYear)] = { USD: 0 };
   app.renderAnnualBudget();
   const oldRequest = app.loadAnnualRates();
-  await waitFor(() => resolvers.has(currentYear), '当前年行情请求未发出');
+  await waitFor(() => resolvers.has(currentYear), 'Expected a rate request for the current year');
 
   const yearSelect = doc.querySelector('#annual-year');
   yearSelect.value = String(nextYear);
   yearSelect.dispatchEvent({ type: 'change', bubbles: true, target: yearSelect });
-  await waitFor(() => resolvers.has(nextYear), '切年后未发出新年份行情请求');
+  await waitFor(() => resolvers.has(nextYear), 'Expected a rate request for the newly selected year');
 
   resolvers.get(currentYear)(annualRatesFixture(currentYear));
   await oldRequest;
-  assert.notEqual(app.state.annualRatesYear, String(currentYear), '旧年响应不得在切年后回填');
+  assert.notEqual(app.state.annualRatesYear, String(currentYear), 'Ignore a previous year response after changing the selection');
   assert.equal(app.state.annualYear, nextYear);
-  assert.equal(app.state.annualLoading, true, '新年请求未完成时仍应保持加载状态');
+  assert.equal(app.state.annualLoading, true, 'Keep loading while the new year request is pending');
 
   const newFixture = annualRatesFixture(nextYear);
   newFixture.stats.USD.average = 6.54321;
   resolvers.get(nextYear)(newFixture);
-  await waitFor(() => !app.state.annualLoading, '新年行情请求未完成');
+  await waitFor(() => !app.state.annualLoading, 'The new year rate request should finish');
 
   assert.equal(app.state.annualRatesYear, String(nextYear));
   assert.equal(app.state.annualRatesData.year, nextYear);
@@ -232,7 +248,7 @@ test('切换年份时会发起新行情请求，且在途的旧年响应不得�
   assert.match(rateRequests[1].url, new RegExp(`year=${nextYear}`));
 });
 
-test('已计算总额始终显示计算快照汇率，手动刷新后结果会持久化为待重算', async () => {
+test('Show the rates used for the total and mark that result stale after a manual refresh', async () => {
   const year = new Date().getFullYear();
   const fixture = annualRatesFixture(year);
   const { doc, app, requests } = await initializedApp({ annualRates: fixture });
@@ -255,13 +271,13 @@ test('已计算总额始终显示计算快照汇率，手动刷新后结果会�
   app.renderAnnualBudget();
 
   assert.equal(annualRow(doc, 'USD').querySelector('[data-annual-rate]').textContent, '7.000000',
-    '有效总额旁必须展示生成该总额时的汇率，而不是后来加载的行情');
+    'Show the rates from the calculation snapshot next to a valid total');
   assert.equal(doc.querySelector('#annual-budget-total').textContent, '¥ 700.00');
 
   await app.loadAnnualRates(true);
   assert.equal(app.state.annualResultsByYear[String(year)].stale, true);
   assert.equal(doc.querySelector('#annual-budget-total').textContent, '¥ —');
-  assert.equal(doc.querySelector('#annual-budget-status').textContent, '待重新计算');
+  assert.equal(doc.querySelector('#annual-budget-status').textContent, 'Recalculate');
 
   await sleep(350);
   const stateWrite = [...requests].reverse()
@@ -270,11 +286,11 @@ test('已计算总额始终显示计算快照汇率，手动刷新后结果会�
   assert.equal(stateWrite.body.data.annualResultsByYear[String(year)].stale, true);
   assert.match(
     stateWrite.body.data.annualResultsByYear[String(year)].staleReason,
-    /手动刷新/,
+    /refreshed manually/,
   );
 });
 
-test('全年汇率刷新进行中会禁用并阻止计算', async () => {
+test('An annual rate refresh disables and blocks calculation', async () => {
   const year = new Date().getFullYear();
   const { doc, app, requests } = await initializedApp({ annualRates: annualRatesFixture(year) });
   app.state.annualYear = year;
@@ -284,16 +300,16 @@ test('全年汇率刷新进行中会禁用并阻止计算', async () => {
   assert.equal(doc.querySelector('#btn-calculate-annual').disabled, true);
   await app.calculateAnnualBudget();
   assert.equal(requests.some((item) => item.url === '/api/annual-budget'), false);
-  assert.match(doc.querySelector('#toast').textContent, /仍在刷新/);
+  assert.match(doc.querySelector('#toast').textContent, /still refreshing/);
 });
 
-test('全年汇率强制刷新不完整时保留已有有效总额', async () => {
+test('A partial forced refresh preserves the existing valid annual total', async () => {
   const year = new Date().getFullYear();
   const fixture = annualRatesFixture(year);
   const failedRefresh = {
     ...fixture,
     stats: { CNY: fixture.stats.CNY },
-    errors: { USD: '网络不可达' },
+    errors: { USD: 'Network unreachable' },
     complete: false,
   };
   const { doc, app, requests } = await initializedApp({
@@ -319,15 +335,15 @@ test('全年汇率强制刷新不完整时保留已有有效总额', async () =>
 
   assert.equal(app.state.annualResultsByYear[String(year)].stale, undefined);
   assert.equal(doc.querySelector('#annual-budget-total').textContent, '¥ 700.00');
-  assert.match(doc.querySelector('#toast').textContent, /刷新不完整/);
+  assert.match(doc.querySelector('#toast').textContent, /Rate refresh incomplete/);
   assert.equal(
     requests.filter((item) => item.url === '/api/global' && item.method === 'PUT').length,
     0,
-    '失败的刷新不应把有效年度结果持久化为过期',
+    'A failed refresh should keep the saved annual result valid',
   );
 });
 
-test('年度请求发出后继续输入，旧响应不能还原金额或复活旧总额', async () => {
+test('Typing during an annual request keeps the new amounts and discards the outdated total', async () => {
   const year = new Date().getFullYear();
   let finish;
   const { app, doc } = await initializedApp({
@@ -338,12 +354,12 @@ test('年度请求发出后继续输入，旧响应不能还原金额或复活�
   input.value = '10';
   input.dispatchEvent({ type: 'input', bubbles: true });
   const pending = app.calculateAnnualBudget({ automatic: true });
-  await waitFor(() => !!finish, '未收到年度请求');
+  await waitFor(() => !!finish, 'Expected an annual request');
   input.value = '20';
   input.dispatchEvent({ type: 'input', bubbles: true });
   finish({ year, summary: { '全年预算合计(人民币)': 10 }, details: [] });
   assert.equal(await pending, false);
   assert.equal(app.state.annualBudgetsByYear[year].CNY, 20);
   assert.equal(input.value, '20');
-  assert.notEqual(doc.querySelector('#annual-budget-status').textContent, '已计算');
+  assert.notEqual(doc.querySelector('#annual-budget-status').textContent, 'Calculated');
 });

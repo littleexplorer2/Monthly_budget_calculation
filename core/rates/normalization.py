@@ -1,4 +1,4 @@
-"""月度日历汇率与年度真实交易日 Close 的独立规范化规则。"""
+"""Normalize monthly calendar-day rates and annual trading-day Close separately."""
 
 import math
 
@@ -14,7 +14,7 @@ def fill_month_rate_series(series, start_date, end_date, *, as_of):
     start = pd.Timestamp(start_date).normalize()
     end = pd.Timestamp(end_date).normalize()
     if as_of is None:
-        raise ValueError("月度汇率规范化必须显式提供 as_of")
+        raise ValueError("Monthly rate normalization requires an explicit as_of date")
     today = pd.Timestamp(as_of).normalize()
     cutoff = min(end, today)
 
@@ -40,7 +40,7 @@ def fill_month_rate_series(series, start_date, end_date, *, as_of):
 
 
 def _prepare_rate_frame(data):
-    """统一 yfinance 单 ticker 的列层级与日期索引。"""
+    """Normalize the column levels and date index of a single yfinance ticker."""
     if data is None or getattr(data, "empty", True):
         return None
 
@@ -55,7 +55,7 @@ def _prepare_rate_frame(data):
 
 
 def _price_column(frame, name):
-    """取单个价格列，只压缩列维，不在单行行情时丢掉日期索引。"""
+    """Extract one price column and preserve the date index even for one-row data."""
     values = frame[name]
     if isinstance(values, pd.DataFrame):
         values = values.iloc[:, 0]
@@ -63,18 +63,18 @@ def _price_column(frame, name):
 
 
 def _normalize_rate_frame(data, start_date, end_date, *, as_of):
-    """将 yfinance 返回的数据规范成月度预算使用的日度汇率序列。
+    """Normalize yfinance data into daily rates for the monthly budget.
 
-    兼容两种数据形态：
-    - 新版 yfinance(1.x) + pandas 多级列：列名为 ('Close', 'HKDCNY=X') 的 MultiIndex；
-    - 旧版单级列：'Open' / 'Close' / 'Adj Close' 等扁平列名。
-    同时兼容带时区与不带时区的索引（统一转为无时区日期）。
+    Accept both yfinance column formats.
+    - yfinance 1.x can return pandas MultiIndex columns such as ('Close', 'HKDCNY=X').
+    - Older versions return flat columns such as 'Open', 'Close', and 'Adj Close'.
+    Normalize both timezone-aware and timezone-naive indexes to timezone-naive dates.
     """
     frame = _prepare_rate_frame(data)
     if frame is None:
         return None
 
-    # 保持既有月度算法：优先 Open/Close 均值。
+    # Prefer the mean of Open and Close for monthly rates.
     if "Open" in frame.columns and "Close" in frame.columns:
         daily_rates = (_price_column(frame, "Open") + _price_column(frame, "Close")) / 2
     elif "Close" in frame.columns:
@@ -84,20 +84,20 @@ def _normalize_rate_frame(data, start_date, end_date, *, as_of):
     else:
         return None
 
-    # 对齐整月日期范围：缺失（周末/节假日/未来日期）按既有规则填充。
+    # Align to the whole month and fill gaps for weekends, holidays, and future dates.
     return fill_month_rate_series(daily_rates, start_date, end_date, as_of=as_of)
 
 
 def _normalize_close_rate_frame(data, start_date, end_date):
-    """提取实际交易日的 Close，供全年预算计算年平均收盘汇率。
+    """Extract actual trading-day Close for the annual budget's average closing rate.
 
-    与月度算法不同，这里不补周末/节假日，也不使用 Open/Close 均值。
+    Keep only observed Close values on trading days.
     """
     frame = _prepare_rate_frame(data)
     if frame is None:
         return None
-    # 全年接口对外声明使用实际 Close；不能在缺列时静默换成 Adj Close，
-    # 否则响应的数据契约与真正参与计算的字段不一致。
+    # The annual API promises actual Close observations. An absent Close column
+    # would make Adj Close a different input from the stated data contract.
     if "Close" not in frame.columns:
         return None
     values = pd.to_numeric(_price_column(frame, "Close"), errors="coerce")
@@ -113,34 +113,34 @@ def _normalize_close_rate_frame(data, start_date, end_date):
 
 
 def valid_rate_series(rates_dict, currency):
-    """规范并校验计算层收到的单币种汇率序列。"""
+    """Normalize and validate the calculation layer's rate series for one currency."""
     if not isinstance(rates_dict, dict) or currency not in rates_dict:
-        raise ValueError(f"缺少币种 {currency} 的汇率数据")
+        raise ValueError(f"Exchange rate data is missing for {currency}")
     raw = rates_dict[currency]
     if not isinstance(raw, pd.Series) or raw.empty:
-        raise ValueError(f"币种 {currency} 的汇率数据为空或格式无效")
+        raise ValueError(f"Exchange rate data for {currency} is empty or invalid")
     try:
         index = pd.to_datetime(raw.index)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"币种 {currency} 的汇率日期无效") from exc
+        raise ValueError(f"Exchange rate data for {currency} contains invalid dates") from exc
     if getattr(index, "tz", None) is not None:
         index = index.tz_localize(None)
     values = pd.to_numeric(pd.Series(raw.to_numpy(), index=index.normalize()), errors="coerce")
     values = values.groupby(level=0).last().sort_index().dropna()
     values = values[values.map(lambda value: math.isfinite(float(value)) and float(value) > 0)]
     if values.empty:
-        raise ValueError(f"币种 {currency} 没有可用的正数汇率")
+        raise ValueError(f"No valid positive exchange rates are available for {currency}")
     return values
 
 
 def annual_rate_stats(rates_dict, currencies):
-    """汇总实际交易日收盘汇率，保留未舍入均值供全年预算计算。
+    """Summarize trading-day closing rates, retaining the unrounded mean for calculations.
 
-    年度算法的唯一实现位于计算层：这里只统计行情中真实存在的正数观测，
-    不补齐周末/节假日，也不先按月平均。缺少的币种由调用层结合下载错误处理。
+    Compute the annual mean directly from observed positive rates on trading days,
+    with each observation weighted equally. The caller handles missing currencies and download errors.
     """
     if not isinstance(rates_dict, dict):
-        raise ValueError("全年汇率必须是「币种: 序列」对象")
+        raise ValueError("Annual exchange rates must be an object mapping currency codes to series")
     stats = {}
     for raw_currency in currencies:
         currency = str(raw_currency).strip().upper()

@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * 预算标准页「当月预算」与「服务器默认预算标准」两个独立区域的回归测试。
- * 关键约定：保存默认标准绝不改动当月预算；默认标准编辑区是独立区域，可随时展开/收起。
- * 用 vm 加载 app.js（不依赖浏览器），只覆盖纯逻辑与渲染流程不抛异常。
+ * Regression tests for current-month budget standards and the server defaults.
+ * Default settings have an independent editor and save without changing this month.
+ * Load app.js in a VM for logic tests and rendering smoke checks.
  */
 
 const assert = require('node:assert/strict');
@@ -25,7 +25,7 @@ function makeEl() {
 
 function loadAppForTest() {
   const storage = new Map();
-  // 每个选择器返回同一个元素，便于断言渲染结果（浏览器里也是同一个节点）
+  // Return the same element for each selector so tests can inspect what rendering writes.
   const elements = new Map();
   const elementFor = (sel) => {
     if (!elements.has(sel)) elements.set(sel, makeEl());
@@ -98,8 +98,8 @@ function loadAppForTest() {
       setApi(mock) { modules.http.api = mock; },
       setToast(mock) { modules.feedback.toast = mock; },
       seed() {
-        // 该逻辑测试不执行异步 init；显式模拟 v2 实体读取已成功，
-        // 否则生产代码会正确地把初始化窗口视为只读。
+        // These tests skip asynchronous initialization. Simulate a successful v2 read
+        // to leave the read-only startup state.
         modules.persistence.runtime.serverStateReady = true;
         modules.state.state.meta = {
           default_standards: {
@@ -113,14 +113,14 @@ function loadAppForTest() {
           },
           locations: [
             { key: 'Shenzhen', name: '深圳', category: 'variable', currency: 'CNY' },
-            // 真实 /api/meta 的注册表里包含全部旅居地点，不能把它当成「新建」列表
+            // The real /api/meta registry includes every travel location, including existing ones.
             { key: 'Shanghai', name: '上海', category: 'travel', currency: 'CNY' },
             { key: 'Taipei', name: '台北', category: 'travel', currency: 'TWD' },
           ],
           location_names: { Shenzhen: '深圳', Shanghai: '上海', Taipei: '台北' },
           currency_names: { CNY: '人民币', TWD: '新台币' },
           currencies: ['CNY', 'USD', 'HKD'],
-          regions: [{ key: 'Mainland', name: '内地' }, { key: 'Overseas', name: '境外' }],
+          regions: [{ key: 'Mainland', name: 'Mainland China' }, { key: 'Overseas', name: 'Overseas' }],
           defaults_customized: true,
           defaults_revision: '0'.repeat(64),
         };
@@ -169,13 +169,13 @@ function loadAppForTest() {
   };
 }
 
-test('打开默认配置不会把当月临时地点或币种隐式提升为服务器默认值', () => {
+test('Opening default settings keeps temporary locations and currencies scoped to the current month', () => {
   const app = loadAppForTest();
   app.seed();
   app.state.customLocations = [
-    { key: 'Temporary', name: '临时地点', category: 'variable', currency: 'EUR' },
+    { key: 'Temporary', name: 'Temporary location', category: 'variable', currency: 'EUR' },
   ];
-  app.state.customCurrencies = { EUR: '欧元' };
+  app.state.customCurrencies = { EUR: 'Euro' };
   app.state.standards.variable.Temporary = { EUR: 99 };
   app.beginDefaultsDraft();
 
@@ -184,20 +184,20 @@ test('打开默认配置不会把当月临时地点或币种隐式提升为服�
   assert.equal(app.state.defaultsDraft.currencyNames.EUR, undefined);
 });
 
-test('当月预算里与默认值不同的行会带「与默认值不同」标记，但不带任何改动按钮', () => {
+test('A changed current-month value shows a difference marker without edit actions', () => {
   const app = loadAppForTest();
   app.seed();
   assert.equal(app.monthDiffChip('variable', 'Shenzhen', 'CNY', ''), '');
 
   app.state.standards.variable.Shenzhen.CNY = 100;
   const chip = app.monthDiffChip('variable', 'Shenzhen', 'CNY', '');
-  assert.match(chip, /与默认值不同/);
-  assert.match(chip, /默认 80/);
+  assert.match(chip, /Differs from default/);
+  assert.match(chip, /Default 80/);
   assert.match(chip, /data-action="chip"/);
-  assert.doesNotMatch(chip, /<button/, '当月标记不应带按钮，避免误改另一区域');
+  assert.doesNotMatch(chip, /<button/, 'The current-month marker should be read-only');
 });
 
-test('所有金额输入都带 data-field 属性，保证局部刷新能命中', () => {
+test('Each amount input has a data-field for targeted updates', () => {
   const app = loadAppForTest();
   app.seed();
   for (const [cat, loc, curr, field] of [
@@ -208,59 +208,59 @@ test('所有金额输入都带 data-field 属性，保证局部刷新能命中',
     ['travel', 'Shanghai', 'CNY', 'once'],
   ]) {
     const html = app.rowInputHtml(cat, loc, curr, field, 12);
-    assert.match(html, new RegExp(`data-field="${field}"`), `${cat}.${loc}.${curr}.${field} 缺少 data-field`);
+    assert.match(html, new RegExp(`data-field="${field}"`), `${cat}.${loc}.${curr}.${field} is missing data-field`);
   }
 });
 
-test('旅居每日/单次按字段分别标记差异', () => {
+test('Daily and one-time travel costs have independent difference markers', () => {
   const app = loadAppForTest();
   app.seed();
   app.state.standards.travel.Shanghai.CNY.once = 300;
   assert.equal(app.monthDiffChip('travel', 'Shanghai', 'CNY', 'daily'), '');
-  assert.match(app.monthDiffChip('travel', 'Shanghai', 'CNY', 'once'), /默认 200/);
+  assert.match(app.monthDiffChip('travel', 'Shanghai', 'CNY', 'once'), /Default 200/);
 });
 
-test('默认标准是独立区域：改动只进草稿，不写当月覆盖', () => {
+test('Default settings edits stay in their own draft', () => {
   const app = loadAppForTest();
   app.seed();
-  assert.equal(app.state.editingDefaults, false, '默认收起');
+  assert.equal(app.state.editingDefaults, false, 'Default settings start closed');
 
   app.openDefaultsModal();
   assert.equal(app.state.editingDefaults, true);
-  assert.equal(app.defaultsDraftDirty(), false, '刚展开时草稿应与已保存默认值一致');
+  assert.equal(app.defaultsDraftDirty(), false, 'The initial draft should match the saved defaults');
 
   app.state.defaultsDraft.standards.variable.Shenzhen.CNY = 120;
   assert.equal(app.defaultsDraftDirty(), true);
-  assert.equal(app.state.standards.variable.Shenzhen.CNY, 80, '当月数值不应被默认草稿改动');
+  assert.equal(app.state.standards.variable.Shenzhen.CNY, 80, 'The defaults draft should leave this month’s amount intact');
   assert.equal(app.state.monthsByKey['2026-09'].standards.variable.Shenzhen.CNY, 80,
-    '默认草稿不应写进当月实体');
+    'Keep the defaults draft out of the month record');
 
   const chip = app.defaultsDiffChip('variable', 'Shenzhen', 'CNY', '');
-  assert.match(chip, /与已保存默认值不同/);
-  assert.match(chip, /revert-row/, '默认区域应提供还原');
+  assert.match(chip, /Differs from saved default/);
+  assert.match(chip, /revert-row/, 'Default settings should offer Restore');
   assert.match(chip, /data-action="chip"/);
 });
 
-test('保存默认标准后当月数值保持不变（不会被覆盖）', () => {
+test('Saving defaults keeps the current-month amounts intact', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
   const monthSnapshot = JSON.stringify(app.state.standards);
   app.state.defaultsDraft.standards.variable.Shenzhen.CNY = 120;
 
-  // 模拟服务端返回新默认标准
+  // Simulate the server returning revised defaults.
   const meta = JSON.parse(JSON.stringify(app.state.meta));
   meta.default_standards.variable.Shenzhen.CNY = 120;
   app.refreshDefaultsAfterServerChange(meta);
 
-  assert.equal(app.state.meta.default_standards.variable.Shenzhen.CNY, 120, '默认标准已更新');
-  assert.equal(app.state.standards.variable.Shenzhen.CNY, 80, '当月数值必须保持不变');
-  assert.equal(JSON.stringify(app.state.standards), monthSnapshot, '当月标准结构整体不变');
-  assert.equal(app.defaultsDraftDirty(), false, '保存后草稿与新的默认值一致');
-  assert.equal(app.state.editingDefaults, true, '保存后编辑区保持展开');
+  assert.equal(app.state.meta.default_standards.variable.Shenzhen.CNY, 120, 'The saved defaults should update');
+  assert.equal(app.state.standards.variable.Shenzhen.CNY, 80, 'The month’s amounts should stay the same');
+  assert.equal(JSON.stringify(app.state.standards), monthSnapshot, 'Keep the complete standards snapshot intact');
+  assert.equal(app.defaultsDraftDirty(), false, 'The draft should match the defaults after saving');
+  assert.equal(app.state.editingDefaults, true, 'Keep the editor open after saving');
 });
 
-test('保存默认标准不写任何月份实体，重载后既有快照仍保持旧值', async () => {
+test('Saving defaults leaves month records and their snapshots intact through reload', async () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -280,12 +280,12 @@ test('保存默认标准不写任何月份实体，重载后既有快照仍保�
 
   await app.saveDefaultStandardsToServer();
 
-  assert.deepEqual(calls, ['/api/defaults'], '修改默认值不得打开或改写任何月份实体');
+  assert.deepEqual(calls, ['/api/defaults'], 'Saving defaults should access only the defaults endpoint');
   const savedMonth = persistedBundle.standards;
-  assert.equal(savedMonth._snapshot, true, '当月必须固化为完整快照');
+  assert.equal(savedMonth._snapshot, true, 'Save the month as a complete snapshot');
   assert.equal(savedMonth.variable.Shenzhen.CNY, 80);
 
-  // 模拟默认值已改变后的全新页面加载：月份实体仍携带旧标准快照。
+  // Load a new page after the defaults change. The month still has its saved standards.
   const reloaded = loadAppForTest();
   reloaded.seed();
   reloaded.state.meta = JSON.parse(JSON.stringify(nextMeta));
@@ -296,11 +296,11 @@ test('保存默认标准不写任何月份实体，重载后既有快照仍保�
   assert.equal(
     JSON.stringify(reloaded.state.standards),
     JSON.stringify(monthBeforeSave),
-    '重载不得用新默认值覆盖当月旧标准',
+    'Reload should preserve the month’s saved standards',
   );
 });
 
-test('默认标准保存失败不改写任何月份实体或本地默认基线', async () => {
+test('A failed defaults save preserves month records and the local defaults baseline', async () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -312,7 +312,7 @@ test('默认标准保存失败不改写任何月份实体或本地默认基线',
   app.setToast((message, type) => toasts.push({ message, type }));
   app.setApi(async (url) => {
     calls.push(url);
-    if (url === '/api/defaults') throw new Error('默认标准写盘失败');
+    if (url === '/api/defaults') throw new Error('Could not write default settings');
     if (url === '/api/meta') return JSON.parse(JSON.stringify(app.state.meta));
     throw new Error(`unexpected request: ${url}`);
   });
@@ -322,10 +322,10 @@ test('默认标准保存失败不改写任何月份实体或本地默认基线',
   assert.deepEqual(calls, ['/api/defaults', '/api/meta']);
   assert.equal(app.state.meta.default_standards.variable.Shenzhen.CNY, oldDefault);
   assert.equal(JSON.stringify(app.state.monthsByKey['2026-09']), monthBefore);
-  assert.deepEqual(toasts.at(-1), { message: '默认标准写盘失败', type: 'error' });
+  assert.deepEqual(toasts.at(-1), { message: 'Could not write default settings', type: 'error' });
 });
 
-test('默认配置 revision 冲突后刷新基线并保留本页草稿', async () => {
+test('A defaults revision conflict reloads the baseline and keeps the local draft', async () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -357,16 +357,16 @@ test('默认配置 revision 冲突后刷新基线并保留本页草稿', async (
   assert.equal(toasts.at(-1).type, 'warn');
 });
 
-test('默认标准保存开始后冻结提交体，并在请求期间阻止重复提交', async () => {
+test('Saving defaults freezes the request body and blocks duplicate submissions', async () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
   const draft = app.state.defaultsDraft;
   draft.standards.variable.Shenzhen.CNY = 120;
   draft.standards.variable.Custom = { EUR: 50 };
-  draft.locations.push({ key: 'Custom', name: '原地点名', category: 'variable', currency: 'EUR' });
-  draft.locationNames.Custom = '原地点名';
-  draft.currencyNames.EUR = '原币种名';
+  draft.locations.push({ key: 'Custom', name: 'Original location name', category: 'variable', currency: 'EUR' });
+  draft.locationNames.Custom = 'Original location name';
+  draft.currencyNames.EUR = 'Original currency name';
 
   let releaseDefaultsWrite;
   let defaultsWriteStarted;
@@ -388,28 +388,28 @@ test('默认标准保存开始后冻结提交体，并在请求期间阻止重�
 
   const firstSave = app.saveDefaultStandardsToServer();
   await defaultsStarted;
-  assert.equal(app.el('#btn-save-defaults').disabled, true, '等待默认标准写入时应立即禁用重复保存');
+  assert.equal(app.el('#btn-save-defaults').disabled, true, 'Disable Save as soon as the defaults request starts');
 
-  // 模拟用户在慢速 defaults POST 期间继续编辑草稿；提交体必须仍使用点击保存时的值。
+  // Continue editing while the POST is pending. Its request body should keep the values from the Save click.
   draft.standards.variable.Shenzhen.CNY = 999;
   draft.standards.variable.Custom.EUR = 888;
-  draft.locations.find((item) => item.key === 'Custom').name = '后来地点名';
-  draft.locationNames.Custom = '后来地点名';
-  draft.currencyNames.EUR = '后来币种名';
+  draft.locations.find((item) => item.key === 'Custom').name = 'Later location name';
+  draft.locationNames.Custom = 'Later location name';
+  draft.currencyNames.EUR = 'Later currency name';
   await app.saveDefaultStandardsToServer();
 
   releaseDefaultsWrite();
   await firstSave;
 
-  assert.deepEqual(calls, ['/api/defaults'], '重复点击不得启动第二条保存管线');
+  assert.deepEqual(calls, ['/api/defaults'], 'Repeated clicks should send only one save request');
   assert.equal(defaultsBody.variable.Shenzhen.CNY, 120);
   assert.equal(defaultsBody.variable.Custom.EUR, 50);
-  assert.equal(defaultsBody.location_names.Custom, '原地点名');
-  assert.equal(defaultsBody.currency_names.EUR, '原币种名');
-  assert.equal(app.el('#btn-save-defaults').disabled, false, '保存结束后应恢复按钮');
+  assert.equal(defaultsBody.location_names.Custom, 'Original location name');
+  assert.equal(defaultsBody.currency_names.EUR, 'Original currency name');
+  assert.equal(app.el('#btn-save-defaults').disabled, false, 'Restore the Save button after the request finishes');
 });
 
-test('普通状态持久化只写当前月份完整标准快照', async () => {
+test('Ordinary state persistence writes only the current month’s full standards snapshot', async () => {
   const app = loadAppForTest();
   app.seed();
   app.state.monthsByKey['2026-09'].standards.variable.Shenzhen.CNY = 95;
@@ -430,8 +430,8 @@ test('普通状态持久化只写当前月份完整标准快照', async () => {
   const saved = stateBody.data.standards;
   assert.equal(saved._snapshot, true);
   assert.equal(saved.variable.Shenzhen.CNY, 95);
-  assert.equal(Object.hasOwn(saved, 'fixed'), false, '订阅固定预算不得写回月份标准覆盖');
-  assert.equal(Object.hasOwn(saved, 'extra'), false, '旧额外预算不得写回月份标准覆盖');
+  assert.equal(Object.hasOwn(saved, 'fixed'), false, 'Exclude fixed subscription budgets from month standards overrides');
+  assert.equal(Object.hasOwn(saved, 'extra'), false, 'Exclude legacy extras from month standards overrides');
 
   const reloaded = loadAppForTest();
   reloaded.seed();
@@ -440,10 +440,10 @@ test('普通状态持久化只写当前月份完整标准快照', async () => {
   reloaded.state.monthsByKey['2026-09'].standards = saved;
   reloaded.loadOverrides();
   assert.equal(reloaded.state.standards.variable.Shenzhen.CNY, 95,
-    '另一标签修改默认值后，已保存月份不得按新默认值重新解释');
+    'Keep the month’s own snapshot after another tab changes the defaults');
 });
 
-test('收起编辑区会丢弃草稿；重新展开又能拿到干净的草稿', () => {
+test('Closing default settings discards the draft and reopening starts a clean draft', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -452,31 +452,31 @@ test('收起编辑区会丢弃草稿；重新展开又能拿到干净的草稿',
   app.reconstructDefaultsDraft();
   app.closeDefaultsModal();
   assert.equal(app.state.editingDefaults, false);
-  assert.equal(app.defaultsDraftDirty(), false, '收起后不再算作有未保存改动');
-  assert.equal(app.state.standards.variable.Shenzhen.CNY, 80, '收起不应改动当月');
+  assert.equal(app.defaultsDraftDirty(), false, 'Closing should clear the unsaved state');
+  assert.equal(app.state.standards.variable.Shenzhen.CNY, 80, 'Closing should leave the current month intact');
 
   app.openDefaultsModal();
-  assert.equal(app.state.defaultsDraft.standards.variable.Shenzhen.CNY, 80, '重新展开应为已保存默认值');
+  assert.equal(app.state.defaultsDraft.standards.variable.Shenzhen.CNY, 80, 'Reopening should show the saved defaults');
 });
 
-test('两个区域的输入互不影响（当月改当月，默认改草稿）', () => {
+test('Current-month and default settings inputs edit their own values', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
 
-  // 当月输入：只改 state.standards 与当月覆盖
+  // Edit this month’s standards and overrides.
   app.applyMonthInput('variable', 'Shenzhen', 'CNY', '', 95);
   assert.equal(app.state.standards.variable.Shenzhen.CNY, 95);
-  assert.equal(app.state.defaultsDraft.standards.variable.Shenzhen.CNY, 80, '默认草稿不受影响');
-  assert.equal(app.state.monthsByKey['2026-09'].standards.variable.Shenzhen.CNY, 95, '当月改动应写入实体快照');
+  assert.equal(app.state.defaultsDraft.standards.variable.Shenzhen.CNY, 80, 'Keep the defaults draft intact');
+  assert.equal(app.state.monthsByKey['2026-09'].standards.variable.Shenzhen.CNY, 95, 'Persist the new value in the month snapshot');
 
-  // 默认区域输入：只改草稿
+  // Edit only the defaults draft.
   app.applyDefaultsInput('variable', 'Shenzhen', 'CNY', '', 130);
   assert.equal(app.state.defaultsDraft.standards.variable.Shenzhen.CNY, 130);
-  assert.equal(app.state.standards.variable.Shenzhen.CNY, 95, '当月数值不受默认草稿影响');
+  assert.equal(app.state.standards.variable.Shenzhen.CNY, 95, 'Keep the current-month amount intact');
 });
 
-test('还原把草稿中的某项恢复为已保存默认值', () => {
+test('Restore resets a draft field to its saved default', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -488,7 +488,7 @@ test('还原把草稿中的某项恢复为已保存默认值', () => {
   assert.equal(app.defaultsDraftDirty(), false);
 });
 
-test('渲染两个区域都不抛异常（含旅居开关）', () => {
+test('Both editors render with travel enabled', () => {
   const app = loadAppForTest();
   app.seed();
   app.renderStandards();
@@ -502,9 +502,9 @@ test('渲染两个区域都不抛异常（含旅居开关）', () => {
   app.syncStandardsModeUI();
 });
 
-/* ---------- 默认标准弹窗的显示范围（显示所有默认预算） ---------- */
+/* ---------- Travel visibility in Default Settings ---------- */
 
-test('未勾选「显示全部旅居预算」时只列本月行程里的旅居地点', () => {
+test('Default Settings shows only scheduled travel locations when the full list is off', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -512,46 +512,46 @@ test('未勾选「显示全部旅居预算」时只列本月行程里的旅居�
   app.state.region = 'Overseas';
 
   const scope = app.defaultsScope();
-  assert.deepEqual(Array.from(scope.travelLocs), ['Shanghai'], '只显示本月行程里的旅居地点');
+  assert.deepEqual(Array.from(scope.travelLocs), ['Shanghai'], 'Show only travel locations on this month’s itinerary');
 });
 
-test('勾选「显示全部旅居预算」时列出所有旅居地点', () => {
+test('Enabling all travel budgets lists every travel location', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
   app.state.defaultsShowAll = true;
 
   const scope = app.defaultsScope();
-  assert.deepEqual(Array.from(scope.travelLocs), ['Shanghai', 'Taipei'], '未出现在本月行程里的旅居地点也要显示');
+  assert.deepEqual(Array.from(scope.travelLocs), ['Shanghai', 'Taipei'], 'Include travel locations outside this month’s itinerary');
 });
 
-test('默认标准弹窗的旅居预算不再依赖「包含旅居」开关，且不再只列已勾选地点', () => {
+test('Default travel settings remain available regardless of the current month’s travel toggle or location selection', () => {
   const app = loadAppForTest();
   app.seed();
-  assert.equal(app.state.includeTravel, false, '本月未勾选「包含旅居」');
+  assert.equal(app.state.includeTravel, false, 'Travel is disabled for this month');
   app.openDefaultsModal();
   app.renderStandards();
 
   const host = app.el('.defaults-editor');
-  assert.match(host.innerHTML, /旅居预算/, '关掉旅居开关时默认标准弹窗仍应有旅居预算');
+  assert.match(host.innerHTML, /Travel Budget/, 'Keep the Travel Budget section in Default Settings when monthly travel is off');
   assert.match(
     host.innerHTML,
     /class="defaults-travel-block">[\s\S]*?class="sheet-head"[\s\S]*?data-table="travel"/,
-    '旅居标题和列表应属于同一布局块，避免二次分隔与多余纵向留白',
+    'Group the travel heading and list in one layout block',
   );
   assert.match(host.innerHTML, /data-table="travel"/);
-  assert.doesNotMatch(host.innerHTML, /Taipei/, '未勾选时只列本月行程里的旅居地点');
-  assert.match(host.innerHTML, /＋ 新建旅居地点/, '没有可编辑地点时也要能新建');
+  assert.doesNotMatch(host.innerHTML, /Taipei/, 'When the full list is off, show only scheduled travel locations');
+  assert.match(host.innerHTML, /＋ Add Travel Location/, 'Allow adding a travel location even when none are editable');
 
   app.state.region = 'Overseas';
   app.state.defaultsShowAll = true;
   app.renderDefaultsPanel();
-  assert.doesNotMatch(host.innerHTML, /data-table="fixed"/, '默认弹窗不再提供手工固定预算入口');
-  assert.doesNotMatch(host.innerHTML, /兼容额外预算/);
-  assert.match(host.innerHTML, /Taipei/, '勾选后显示全部旅居地点');
+  assert.doesNotMatch(host.innerHTML, /data-table="fixed"/, 'Default Settings should hide manual fixed budget inputs');
+  assert.doesNotMatch(host.innerHTML, /Legacy Extra Budget/);
+  assert.match(host.innerHTML, /Taipei/, 'Show every travel location when enabled');
 });
 
-test('显示范围开关只影响展示：不改数值、不写覆盖、不发请求', () => {
+test('The display filter redraws the dialog without editing or saving', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -564,30 +564,30 @@ test('显示范围开关只影响展示：不改数值、不写覆盖、不发�
   app.updateDefaultsScopeHint();
   app.syncStandardsModeUI();
 
-  assert.equal(JSON.stringify(app.state.standards), monthSnapshot, '当月标准不应被显示范围影响');
-  assert.equal(JSON.stringify(app.state.defaultsDraft.standards), draftSnapshot, '草稿不应被显示范围影响');
+  assert.equal(JSON.stringify(app.state.standards), monthSnapshot, 'The filter should preserve this month’s standards');
+  assert.equal(JSON.stringify(app.state.defaultsDraft.standards), draftSnapshot, 'The filter should preserve the defaults draft');
   assert.equal(app.state.monthsByKey['2026-09'].standards.variable.Shenzhen.CNY, 80,
-    '显示范围不应改写当月标准实体');
-  assert.equal(app.fetchCalls.length, callsBefore, '显示范围切换不应发任何请求');
+    'Keep the saved month record intact when using the filter');
+  assert.equal(app.fetchCalls.length, callsBefore, 'The display filter should make no requests');
   assert.equal(app.defaultsDraftDirty(), false);
 });
 
-test('当月预算面板仍按「包含旅居」与勾选过滤，不受默认标准弹窗影响', () => {
+test('The month panel follows its own travel toggle and selection independently of Default Settings', () => {
   const app = loadAppForTest();
   app.seed();
   app.state.defaultsShowAll = true;
   app.renderStandards();
-  assert.equal(app.el('#travel-standards-host').innerHTML, '', '未勾选「包含旅居」时当月面板没有旅居小节');
+  assert.equal(app.el('#travel-standards-host').innerHTML, '', 'The current-month panel hides its travel section when travel is off');
 
   app.state.includeTravel = true;
   app.state.travelSelected = new Set(['Taipei']);
   app.renderStandards();
   const host = app.el('#travel-standards-host');
   assert.match(host.innerHTML, /Taipei/);
-  assert.doesNotMatch(host.innerHTML, /Shanghai/, '当月面板只显示本次勾选的旅居地点');
+  assert.doesNotMatch(host.innerHTML, /Shanghai/, 'The month panel should show only selected travel locations');
 });
 
-test('手工固定预算新建入口已停用，统一引导到订阅管理', () => {
+test('The former fixed-budget add action opens subscription management', () => {
   const app = loadAppForTest();
   app.seed();
   app.openDefaultsModal();
@@ -598,7 +598,7 @@ test('手工固定预算新建入口已停用，统一引导到订阅管理', ()
   assert.equal(app.defaultsDraftDirty(), false);
 });
 
-test('完整月份保留已从默认目录移除的地点、标准和历史名称', () => {
+test('Complete month snapshots preserve locations, standards, and historical names removed from the defaults', () => {
   const app = loadAppForTest();
   app.seed();
   const doc = app.state.monthsByKey['2026-09'].standards;

@@ -1,4 +1,4 @@
-"""预算用例共用的输入编排，不包含金额计算。"""
+"""Prepare shared inputs for budget calculations."""
 
 import pandas as pd
 
@@ -6,7 +6,7 @@ from application import metadata as app_metadata
 
 
 def required_currencies(itinerary, region, resolved_standards) -> list[str]:
-    """从同一标准快照和实际行程推导所需行情币种。"""
+    """Identify the rate currencies from the same budget standards snapshot and itinerary."""
     variable, fixed, travel, registry, extra = resolved_standards
     currencies = {
         currency for currency, amount in fixed[region].items()
@@ -14,7 +14,7 @@ def required_currencies(itinerary, region, resolved_standards) -> list[str]:
     }
     for location in pd.DataFrame(itinerary)["location"].unique():
         if location not in registry:
-            raise ValueError(f"未知地点：{location}（可先在页面「新建预算标准」中添加）")
+            raise ValueError(f"Unknown location {location}. Add it in the Add Budget Standard dialog.")
         currency = registry[location]["currency"]
         amounts = travel[location][currency].values() if location in travel else variable[location].values()
         if any(amounts):

@@ -1,4 +1,4 @@
-"""api 模块公开入口。"""
+"""Public interface for the HTTP API."""
 
 from .service import (
     _no_cache_web_assets as no_cache_web_assets,

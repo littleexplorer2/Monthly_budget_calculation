@@ -1,5 +1,5 @@
-/* 跨月已保存结果的筛选和图表展示。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Filters and charts saved results across months.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -9,13 +9,12 @@
       const { state } = stateModule;
 
       /* --------------------------------------------------------------------------
-       * 数据分析：各月总预算折线图
-       * 横轴 = 已保存计算结果的月份；纵轴 = 总预算（人民币）。
-       * 两组标签（境内/境外、是否旅居）：未勾选 = 不筛选并在横轴注释；勾选后按勾选项筛选，该组注释隐藏。
+       * Line chart of monthly budget totals
+       * The x-axis shows months with saved results. The y-axis shows total budgets in CNY.
+       * When a region or travel filter is active, it replaces the corresponding legend and markers.
        * ------------------------------------------------------------------------ */
       function monthKeyToLabel(key) {
-        const [y, m] = String(key).split('-');
-        return `${y}年${m}月`;
+        return sharedModule.parseDate(key).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
       }
 
       function collectAnalysisMonths() {
@@ -67,8 +66,8 @@
       }
 
       function analysisRangeStatusLabel(status) {
-        if (status === 'stale') return '结果过期';
-        if (status === 'pending') return '待计算';
+        if (status === 'stale') return 'Stale';
+        if (status === 'pending') return 'Pending';
         return '';
       }
 
@@ -80,11 +79,11 @@
           label.textContent = selected
             ? `${selected.label}${service.analysisRangeStatusLabel(selected.status)
               ? ` · ${service.analysisRangeStatusLabel(selected.status)}` : ''}`
-            : '暂无月份';
+            : 'No months';
         }
         if (!options) return;
         if (!months.length) {
-          options.innerHTML = '<span class="analysis-range-empty">暂无已保存月份</span>';
+          options.innerHTML = '<span class="analysis-range-empty">No saved months</span>';
           return;
         }
         options.innerHTML = months.map((month) => {
@@ -228,12 +227,12 @@
         if (legend) {
           const bits = [];
           if (showRegion) {
-            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#00805f"></i>内地</span>');
-            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#265fce"></i>境外</span>');
+            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#00805f"></i>Mainland China</span>');
+            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#265fce"></i>Overseas</span>');
           }
           if (showTravel) {
-            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#8a9299"></i>不含旅居</span>');
-            bits.push('<span class="lg-item"><i class="lg-dia"></i>含旅居</span>');
+            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#8a9299"></i>Without travel</span>');
+            bits.push('<span class="lg-item"><i class="lg-dia"></i>With travel</span>');
           }
           legend.innerHTML = bits.join('');
         }
@@ -245,8 +244,8 @@
           feedbackModule.setElVisible(empty, true);
           if (empty) {
             empty.textContent = all.length
-              ? '当前时间段或标签下没有月份。请调整筛选后再试。'
-              : '还没有可绘制的月份。请先在各月添加行程并更新预算，本页会自动读取已保存结果。';
+              ? 'No months match these filters. Adjust the date range or tags.'
+              : 'Add an itinerary and update the monthly budget to see it here.';
           }
           return;
         }
@@ -279,10 +278,10 @@
               const row = rows[p.dataIndex];
               if (!row) return '';
               const tags = [
-                row.region === 'Overseas' ? '境外' : '内地',
-                row.includeTravel ? '含旅居' : '不含旅居',
+                row.region === 'Overseas' ? 'Overseas' : 'Mainland China',
+                row.includeTravel ? 'With travel' : 'Without travel',
               ];
-              return `${row.label}<br/>总预算 ¥ ${sharedModule.fmtMoney(row.amount)}<br/>${tags.join(' · ')}`;
+              return `${row.label}<br/>Total Budget ¥ ${sharedModule.fmtMoney(row.amount)}<br/>${tags.join(' · ')}`;
             },
           },
           grid: { left: 64, right: 28, top: 28, bottom: showRegion || showTravel ? 72 : 48 },
@@ -300,16 +299,16 @@
           },
           yAxis: {
             type: 'value',
-            name: '总预算（人民币）',
+            name: 'Total Budget (CNY)',
             nameTextStyle: { color: '#5a6f7c' },
             splitLine: { lineStyle: { color: '#edf2f5' } },
             axisLabel: {
               color: '#5a6f7c',
-              formatter: (v) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)),
+              formatter: (v) => (v >= 10000 ? `${(v / 1000).toFixed(1)}k` : String(v)),
             },
           },
           series: [{
-            name: '总预算',
+            name: 'Total Budget',
             type: 'line',
             smooth: true,
             showSymbol: true,

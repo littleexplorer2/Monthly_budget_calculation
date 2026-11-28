@@ -1,1 +1,1 @@
-"""每月预算回归测试。"""
+"""Monthly Budget regression tests."""

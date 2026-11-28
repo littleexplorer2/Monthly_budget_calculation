@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""一键安装项目依赖。
+"""Install the project dependencies.
 
-用法：
+Run the installer with the active Python interpreter.
     python main_requirement.py
 
-脚本使用当前 Python 解释器执行 pip，因此在虚拟环境中运行时，
-依赖会安装到当前虚拟环境，而不是系统 Python。
+The script runs pip with this interpreter. When run in a virtual environment,
+dependencies are installed in that environment.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ REQUIREMENTS_FILE = BASE_DIR / "requirements.txt"
 
 def main() -> int:
     if not REQUIREMENTS_FILE.is_file():
-        print(f"错误：找不到依赖清单：{REQUIREMENTS_FILE}", file=sys.stderr)
+        print(f"Error: Could not find the requirements file at {REQUIREMENTS_FILE}", file=sys.stderr)
         return 1
 
     command = [
@@ -32,23 +32,23 @@ def main() -> int:
         "-r",
         str(REQUIREMENTS_FILE),
     ]
-    print(f"使用 Python：{sys.executable}")
-    print(f"安装依赖：{REQUIREMENTS_FILE}")
+    print(f"Python interpreter {sys.executable}")
+    print(f"Installing dependencies from {REQUIREMENTS_FILE}")
 
     try:
         completed = subprocess.run(command, cwd=BASE_DIR, check=False)
     except OSError as exc:
-        print(f"错误：无法启动 pip：{exc}", file=sys.stderr)
+        print(f"Error: Could not start pip ({exc})", file=sys.stderr)
         return 1
 
     if completed.returncode != 0:
         print(
-            f"错误：依赖安装失败，pip 返回码为 {completed.returncode}",
+            f"Error: Dependency installation failed with pip exit code {completed.returncode}",
             file=sys.stderr,
         )
         return completed.returncode
 
-    print("依赖安装完成。")
+    print("Dependencies installed.")
     return 0
 
 

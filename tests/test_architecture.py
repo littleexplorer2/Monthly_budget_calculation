@@ -1,4 +1,4 @@
-"""目录与依赖约束属于产品架构，防止后续修改重新回到平铺巨型文件。"""
+"""Protect the module layout and dependency boundaries from architectural regressions."""
 
 import asyncio
 from html.parser import HTMLParser
@@ -86,7 +86,7 @@ class ProductionArchitectureTests(unittest.TestCase):
             self.assertIn("js/app.js", [urlsplit(src).path.lstrip("/") for src in parser.sources])
             for source in parser.sources:
                 url = urlsplit(source)
-                self.assertFalse(url.scheme or url.netloc, "前端脚本必须使用本地静态资源")
+                self.assertFalse(url.scheme or url.netloc, "Frontend scripts must use local static assets")
                 path = "/" + url.path.lstrip("/")
                 status, body = await request(path)
                 with self.subTest(script=source):
@@ -101,7 +101,7 @@ class ArchitectureGuardRegressionTests(unittest.TestCase):
         violations = python_dependency_violations({
             "application/budget/service.py": "from ..rates.service import fetch\n",
         })
-        self.assertTrue(any("跨模块只能使用公开入口" in value for value in violations))
+        self.assertTrue(any("Cross-module imports must use public entry points" in value for value in violations))
 
     def test_own_module_internal_import_and_public_dependencies_are_allowed(self):
         self.assertEqual(python_dependency_violations({
@@ -114,7 +114,7 @@ class ArchitectureGuardRegressionTests(unittest.TestCase):
             "application/budget/service.py": "from application.rates import service\n",
             "application/rates/service.py": "def fetch(): pass\n",
         })
-        self.assertTrue(any("跨模块只能使用公开入口" in value for value in violations))
+        self.assertTrue(any("Cross-module imports must use public entry points" in value for value in violations))
 
     def test_core_reverse_import_and_legacy_facades_are_rejected(self):
         violations = python_dependency_violations({
@@ -123,8 +123,8 @@ class ArchitectureGuardRegressionTests(unittest.TestCase):
             ),
             "application/api/service.py": "import main_web\n",
         })
-        self.assertEqual(sum("底层不得反向依赖" in value for value in violations), 2)
-        self.assertEqual(sum("不得依赖兼容入口" in value for value in violations), 2)
+        self.assertEqual(sum("Core modules may not depend on application or frontend code" in value for value in violations), 2)
+        self.assertEqual(sum("Production modules may not depend on compatibility entry points" in value for value in violations), 2)
 
     def test_calculation_io_is_rejected_but_infrastructure_io_is_allowed(self):
         violations = python_dependency_violations({
@@ -132,18 +132,18 @@ class ArchitectureGuardRegressionTests(unittest.TestCase):
             "core/storage/files.py": "from pathlib import Path\n",
             "core/rates/provider.py": "import yfinance\n",
         })
-        self.assertEqual(sum("纯计算模块不得直接" in value for value in violations), 2)
+        self.assertEqual(sum("Pure calculation modules may not" in value for value in violations), 2)
 
     def test_static_module_cycle_is_rejected(self):
         violations = python_dependency_violations({
             "application/budget/service.py": "from application import rates\n",
             "application/rates/service.py": "from application.budget import calculate\n",
         })
-        self.assertTrue(any("Python 模块循环依赖" in value for value in violations))
+        self.assertTrue(any("Python module dependency cycle" in value for value in violations))
 
     def test_compatibility_entry_rejects_reintroduced_formula(self):
         violations = compatibility_violations("functions.py", "def total(a, b): return a * b\n")
-        self.assertTrue(any("不能承载计算" in value for value in violations))
+        self.assertTrue(any("Compatibility entry points may not contain calculations" in value for value in violations))
 
 
 if __name__ == "__main__":

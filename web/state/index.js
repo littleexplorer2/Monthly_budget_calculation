@@ -1,5 +1,5 @@
-/* 唯一界面状态；不执行持久化或预算计算。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Stores UI state. Persistence and calculations live in their own modules.
+ * Dependencies are injected by web/js/app.js.
  */
 (function register(registry) {
   'use strict';
@@ -8,19 +8,19 @@
     create({  }, service = {}) {
 
       const state = {
-        meta: null,               // /api/meta 返回的元数据
-        activeSection: 'budget',  // budget | dashboard（仅界面导航，不持久化）
+        meta: null,               // Metadata from /api/meta
+        activeSection: 'budget',  // budget | dashboard (UI only)
         activeBudgetTab: 'standards',
         activeDashboardTab: 'analysis',
         year: 0,
         month: 0,                 // 1-12
         region: 'Mainland',
-        standards: { variable: {}, fixed: {}, travel: {}, extra: {} }, // 当前生效标准（默认 + 覆盖）
-        // v2 唯一月度真源：每个键对应一个完整、带 revision 的月份实体。
+        standards: { variable: {}, fixed: {}, travel: {}, extra: {} }, // Effective standards (defaults and saved overrides)
+        // Each v2 month key maps to one complete, revisioned month record.
         monthsByKey: {},
         globalRevision: 0,
-        annualBudgetsByYear: {},  // { 'YYYY': { currency: 全年当地金额 } }
-        annualResultsByYear: {},  // { 'YYYY': 紧凑全年计算结果（不含原始汇率序列） }
+        annualBudgetsByYear: {},  // { 'YYYY': { currency: annual amount in that currency } }
+        annualResultsByYear: {},  // { 'YYYY': compact annual result without raw quotes }
         assetPortfoliosById: {},  // { current: {calculationBase:{CNY,HKD,USD}, rates, items} }
         annualYear: 0,
         annualRatesData: null,
@@ -29,26 +29,26 @@
         annualLoadingYear: null,
         annualRateRequestId: 0,
         persistFailureNotified: false,
-        activeLocation: null,     // 当前日历操作的目标地点
+        activeLocation: null,     // Selected calendar location
         calSel: { start: null, end: null },
         calcResult: null,
-        analysisChart: null,      // 数据分析页折线图
+        analysisChart: null,      // Line chart for month comparisons
         busy: false,
-        // 新建预算标准：当月自定义地点（[{key,name,category,currency}]）与固定预算自定义币种名
+        // Custom locations for this month ([{key,name,category,currency}]) and custom currency names.
         customLocations: [],
         customCurrencies: {},
         monthLocations: null,
         monthLocationNames: null,
         monthCurrencyNames: null,
         monthStandardsSnapshot: false,
-        // 旅居开关与选择（按月保存）：默认关闭；travelSelected=null 表示全部
+        // Travel is off by default and saved per month. A null travelSelected includes all locations.
         includeTravel: false,
         travelSelected: null,
-        // 默认标准编辑：editingDefaults=true 时输入框直接编辑服务器默认标准（defaultsDraft 为未保存草稿）
+        // While editingDefaults is true, inputs edit the unsaved copy of the server defaults.
         editingDefaults: false,
         defaultsDraft: null,
-        // 默认标准弹窗的显示范围：false=只显示本月旅居地点，true=显示全部旅居预算。
-        // 纯界面偏好，只存在于内存（不写 v2 实体 / localStorage，也不进草稿）。
+        // Default settings show this month's travel locations when false, or all travel budgets when true.
+        // This display preference lives in memory and stays out of saved records and drafts.
         defaultsShowAll: false,
       };
 

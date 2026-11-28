@@ -28,7 +28,7 @@ function currentMonthState() {
   };
 }
 
-test('启动时自动更新年度与有行程的月度预算，且不要求确认标准或切换页签', async () => {
+test('At startup, update annual and planned monthly budgets without confirmation or a tab change', async () => {
   const now = new Date();
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');
@@ -76,20 +76,20 @@ test('启动时自动更新年度与有行程的月度预算，且不要求确�
   const annual = requests.find((item) => item.url === '/api/annual-budget');
   const monthly = requests.find((item) => item.url === `/api/months/${year}-${month}/calculate`);
   assert.ok(requests.some((item) => item.url.startsWith('/api/annual-rates?')));
-  assert.ok(annual, '启动时应自动计算全年预算');
+  assert.ok(annual, 'Calculate the annual budget automatically at startup');
   assert.deepEqual(Object.keys(annual.body.amounts).sort(), ['CNY', 'HKD', 'USD']);
-  assert.equal('THB' in annual.body.amounts, false, '旧年度数据中的其它币种不得继续参与计算');
-  assert.ok(monthly, '当前月已有行程时应自动计算月度预算');
-  assert.equal(doc.querySelector('#chk-standards-confirmed'), null, '界面不再提供确认标准门禁');
+  assert.equal('THB' in annual.body.amounts, false, 'Exclude unsupported currencies from legacy annual data');
+  assert.ok(monthly, 'Calculate the monthly budget automatically when there is an itinerary');
+  assert.equal(doc.querySelector('#chk-standards-confirmed'), null, 'Standards confirmation should be absent from the UI');
   assert.equal(app.state.activeSection, 'budget');
-  assert.equal(app.state.activeBudgetTab, 'standards', '自动更新不能强制跳到结果页');
+  assert.equal(app.state.activeBudgetTab, 'standards', 'Automatic updates should keep the current tab');
   app.openSection('dashboard');
   assert.equal(doc.querySelector('.dashboard-nav-item[data-dashboard-tab="rates"]'), null);
   assert.equal(doc.querySelector('#tab-rates'), null);
   assert.equal(Object.prototype.hasOwnProperty.call(app.state, 'ratesData'), false);
 });
 
-test('各月比较不再渲染独立表格，完整月份数据只在折线图提示框显示', async () => {
+test('The month comparison chart shows complete month data in its tooltip', async () => {
   const state = currentMonthState();
   state.resultsByMonth = {
     '2026-03': {
@@ -107,13 +107,13 @@ test('各月比较不再渲染独立表格，完整月份数据只在折线图�
   assert.equal(doc.querySelector('#analysis-data-table'), null);
   const chart = doc.querySelector('#analysis-chart');
   const tooltip = chart.__chartOption.tooltip.formatter([{ dataIndex: 0 }]);
-  assert.match(tooltip, /2026年03月/);
+  assert.match(tooltip, /Mar 2026/);
   assert.match(tooltip, /4,335\.81/);
-  assert.match(tooltip, /境外/);
-  assert.match(tooltip, /含旅居/);
+  assert.match(tooltip, /Overseas/);
+  assert.match(tooltip, /With travel/);
 });
 
-test('启动时没有行程的空月份不会被自动计算或静默创建', async () => {
+test('Startup skips calculation and creation for empty months without an itinerary', async () => {
   const now = new Date();
   const state = {
     version: 1,

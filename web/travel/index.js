@@ -1,5 +1,5 @@
-/* 旅居选项及地点选择。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Travel options and location selection.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -9,9 +9,9 @@
       const { state } = stateModule;
 
       /* --------------------------------------------------------------------------
-       * 旅居开关与旅居地点选择（本次计算选项）
-       * includeTravel=false → 不包含任何旅居；true 时 travelSelected=null 表示全部，
-       * 否则为选中的旅居地点 key 集合。
+       * Travel toggle and location selection for the current calculation.
+       * With includeTravel=false, omit travel. With includeTravel=true, travelSelected=null means all locations.
+       * A set of keys selects specific travel locations.
        * ------------------------------------------------------------------------ */
       function travelLocations() {
         const defs = state.monthStandardsSnapshot ? state.standards : state.meta.default_standards;
@@ -22,7 +22,7 @@
         return Array.from(keys);
       }
 
-      /** 该旅居地点是否在本次计算中被勾选（未勾选「包含旅居」时一律为 false） */
+      /** Whether this travel location is included in the calculation. Turning off Include travel returns false. */
       function isTravelLocationSelected(loc) {
         if (!state.includeTravel) return false;
         if (state.travelSelected === null) return true;
@@ -40,24 +40,24 @@
         const sel = state.travelSelected;
         const count = sel === null ? locs.length : locs.filter((k) => sel.has(k)).length;
         if (!locs.length) {
-          btn.textContent = '旅居地点：无';
+          btn.textContent = 'Travel: none';
         } else if (sel === null || count === locs.length) {
-          btn.textContent = `旅居地点：全部（${locs.length}）▾`;
+          btn.textContent = `Travel: all (${locs.length}) ▾`;
         } else if (count === 0) {
-          btn.textContent = '旅居地点：无 ▾';
+          btn.textContent = 'Travel: none ▾';
         } else {
-          btn.textContent = `旅居地点：部分（${count}/${locs.length}）▾`;
+          btn.textContent = `Travel: ${count}/${locs.length} ▾`;
         }
 
         list.innerHTML = locs.map((k) => {
           const sub = state.standards.travel[k];
           const curr = locationsModule.locationCurrency(k);
           const amt = sub && sub[curr]
-            ? `每日 ${sub[curr].daily} · 单次 ${sub[curr].once} ${curr}`
+            ? `Daily ${sub[curr].daily} · Once ${sub[curr].once} ${curr}`
             : curr;
           const checked = sel === null || sel.has(k);
           return `<label class="tp-item"><input type="checkbox" data-tp-loc="${sharedModule.esc(k)}" ${checked ? 'checked' : ''}>
-            <span>${sharedModule.esc(locationsModule.locName(k))}</span><span class="tp-amt">${sharedModule.esc(amt)}</span></label>`;
+            <span>${sharedModule.esc(locationsModule.displayLocationName(k))}</span><span class="tp-amt">${sharedModule.esc(amt)}</span></label>`;
         }).join('');
       }
 

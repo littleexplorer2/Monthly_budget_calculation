@@ -1,4 +1,4 @@
-"""项目路径的唯一来源；与工作目录及入口调用方式无关。"""
+"""Define project paths independently of the working directory or entry point."""
 
 from pathlib import Path
 

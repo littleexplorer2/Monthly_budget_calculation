@@ -1,4 +1,4 @@
-"""默认预算标准及展示元数据用例。"""
+"""Default budget standards and display metadata."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ LOCATION_NAMES = {
 
 
 
-REGION_NAMES = {"Mainland": "内地", "Overseas": "境外"}
+REGION_NAMES = {"Mainland": "Mainland China", "Overseas": "Overseas"}
 
 
 
@@ -43,13 +43,13 @@ def _sort_currencies(currencies) -> list[str]:
 
 
 def _all_currencies(defaults_snapshot: dict | None = None) -> list[str]:
-    """当前生效默认标准涉及的全部币种（按统一展示顺序）。"""
+    """Return currencies used in the active default standards in display order."""
     snapshot = defaults_snapshot or app_defaults.default_standards_snapshot()
     curr = set(snapshot["extra"].keys())
     for std in (snapshot["variable"], snapshot["fixed"]):
         for inner in std.values():
             curr.update(inner.keys())
-    # 旅居标准结构为 {地点: {币种: {"daily":.., "once":..}}}，币种名在最内层字典的键
+    # Travel standards are keyed by location, then currency, then daily or once.
     for inner in snapshot["travel"].values():
         curr.update(inner.keys())
     return _sort_currencies(curr)
@@ -71,7 +71,7 @@ def _currency_names(saved_names: dict | None = None) -> dict[str, str]:
 
 
 def _meta_payload() -> dict:
-    """当前生效的默认标准与展示元数据（含用户保存的地点/币种中文名）。"""
+    """Return active defaults and display metadata, including user-saved location and currency names."""
     defaults = app_defaults.default_standards_snapshot()
     loc_names = _location_names(defaults["location_names"])
     curr_names = _currency_names(defaults["currency_names"])
@@ -121,13 +121,13 @@ def _meta_payload() -> dict:
 
 
 def api_meta():
-    """返回当前生效的默认预算标准、地点/区域元数据（前端据此渲染编辑界面）。"""
+    """Return active budget standards and metadata for the editor."""
     return _meta_payload()
 
 
 
 def api_save_defaults(body: app_contracts.DefaultsPayload):
-    """把当前预算标准保存为服务器默认值（data/defaults.json），立即对后续月份生效。"""
+    """Save budget standards to data/defaults.json for subsequent months."""
     payload = body.model_dump() if hasattr(body, "model_dump") else body.dict()
     base_revision = payload.pop("base_revision")
     app_defaults.save_default_standards(payload, expected_revision=base_revision)
@@ -136,7 +136,7 @@ def api_save_defaults(body: app_contracts.DefaultsPayload):
 
 
 def api_reset_defaults(body: app_contracts.DefaultsResetIn):
-    """删除 data/defaults.json，恢复 core/standards/builtin.py 出厂默认标准。"""
+    """Delete data/defaults.json to restore the budget standards from core/standards/builtin.py."""
     app_defaults.restore_builtin_defaults(expected_revision=body.base_revision)
     return _meta_payload()
 
@@ -146,9 +146,9 @@ def _parse_currencies(currencies: str | None) -> list[str]:
     if currencies is None:
         return _all_currencies()
     parts = [c.strip().upper() for c in currencies.split(",") if c.strip()]
-    # 支持自定义币种（新建预算标准产生）：仅校验格式，实际可下载性由 Yahoo 决定
+    # Allow custom currency codes. Yahoo determines which rates are available.
     bad = [c for c in parts if not re.fullmatch(r"[A-Z]{2,6}", c)]
     if bad:
-        raise ValueError(f"币种代码无效：{', '.join(bad)}（应为 2-6 位字母，如 EUR）")
-    # 去重且保持稳定顺序
+        raise ValueError(f"Invalid currency codes {', '.join(bad)}. Use 2 to 6 letters, such as EUR.")
+    # Deduplicate and preserve the display order.
     return _sort_currencies(parts)

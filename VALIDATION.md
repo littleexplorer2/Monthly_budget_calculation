@@ -1,525 +1,295 @@
-# 验证报告
-
-## 2026-11-28 项目审查与修复
-
-审查涵盖浏览器入口、HTTP 装配、状态与备份事务、Git 上传、预算计算、汇率缓存、静态模块装配和兼容入口。以下复现均使用合成数据、临时项目及本地测试仓库。
-
-- **连续编辑与跨标签冲突。** 延迟月份和全局 PUT 的响应，在等待期间再次编辑，确认最后输入仍能落盘。两个标签页分别修改不同年份或资产时可以自动合并。同一可编辑字段发生分歧时，普通保存和关闭重发都保留待处理草稿。HTTP 成功但缺少实体或修订号时只尝试一次，并保留本页编辑。
-- **计算结果归属。** 一页重算月度结果，另一页用旧基线修改行程。实际服务端保留最新计算明细并标为待重算，之后仍能继续保存。年度结果返回时若输入已经改变，旧请求不能还原输入。服务端还核对保存的年度明细和当年三币种金额，旧外币对总额仍有贡献时保留原始明细并标记过期。
-- **草稿与订阅继承。** 两个草稿各自把 2025、2026 年的金额从 1 改为 11、22，逐份恢复后两个更改和第三个年份都保留。新建月份在服务端展开目录继承，离线首月草稿与另一标签先建立的月份按订阅 ID 合并。检查了旧草稿缺少 `retiredIds` 的情况。关闭未同步页面后，其他干净页面关闭亦保留服务。保存失败、错误的恢复确认和迟到注销都不能提前删除草稿。
-- **备份与恢复。** 从空库创建首月后直接重启和备份可用。创建、备份、修改、删除并恢复同一月份后，旧修订号无法删除恢复版本。损坏的币种类型、过大金额会被定位到字段，坏月与其他月份隔离，显式恢复保留损坏原件。新快照发布前完整核对结构和摘要，已发布快照在日常列举和清理时只读取清单、验真记录和文件元数据。等长改写、清单摘要变化、缺少旧版验真记录及额外文件均有保留测试。旧版迁移在归档前或后中断，都能从当前权威文件重建检查点。
-- **上传和本地服务边界。** 使用临时 Git 工作库及裸仓核对远端文件树、已有暂存项和推送提交号。预算外的待推送历史会阻止上传。核对完成后另一个 Git 客户端产生的代码提交未被带入远端。直接进入 ASGI 生命周期也会执行迁移与正常退出备份。回环 Origin 的默认端口与显式 80 相容，其他端口的写请求被拒绝。
-- **计算与界面。** 用夹具覆盖月度截止日、恒等人民币汇率、零额外币和年度实际交易日收盘价。交互验收中，年付 CNY 120 的订阅显示月均 10.00，2025 年三币种输入 12,345、2,000、300 按 1、0.9、7 换算为 16,245 元。切年编辑、刷新后数据保留。390 像素视口曾出现 423 像素页面宽度，新增浏览器断言涵盖开始和结束选择器、展开的结束月份菜单及页面整体宽度。
-- **删除与归并。** 清除旧月度结果写入口、不可达的自定义固定币种分支和额外明细面板渲染。月度选定实体的计算端点独立发布明细，建月订阅继承归服务端，年度金额校验和收盘价统计组装复用各自模块。保留旧 Python 公开调用及迁移读取。
-
-最终在 Windows 上使用 Python 3.12.5 和 Node.js 24.22.0 运行 `.\.venv\Scripts\python.exe tests/run_checks.py --browser`。169 项 Python 回归、24 个自有 JavaScript 文件的语法检查、16 个 Node 测试文件全部通过，Node 共报告 104 项通过、0 项跳过。前后端架构门禁及 Edge 的 1280 像素桌面、390 × 844 窄屏检查均已执行。`git diff --check` 通过。
-
-浏览器交互初测使用独立的本机 HTTP 服务和固定行情。窄屏修复后的验证使用 Edge 自动化，先前的交互浏览器会话已断开。本次没有运行真实 Yahoo 请求、真实远端推送或 macOS／Safari 实机检查，真实用户数据和备份均未用于测试。
-
-
-## 2026-11-08：关闭页面后迟到心跳不再复活标签页租约
-
-关闭最后一个浏览器页面时，前端可能已有一个 `/api/tabs/heartbeat` 请求在途：`pagehide` 的
-`/api/tabs/unregister` 先到达并移除最后一个标签页后，旧实现会把稍后到达的心跳当作隐式注册，重新加入同一 tab ID，
-同时取消退出计时器，因此进程与端口继续保留。现行后端只允许心跳续期已经注册的 ID，并在响应中返回 `registered`；
-仍存活但首次注册确实丢失的页面会显式调用注册接口，已经执行注销的页面不会被迟到响应重新注册。
-
-验证结果：
-
-- `.venv/Scripts/python.exe tests/run_checks.py --browser` 在隔离临时副本完整通过：146 项 Python 回归、24 个生产前端
-  脚本 `node --check`、全部 Node 回归及真实 Edge 桌面/390px 布局检查均通过。
-- 新增服务端反例覆盖“注册 → 注销 → 迟到心跳”，断言迟到心跳返回 `registered=false`、开放标签页仍为 0，且不取消
-  已安排的退出；前端反例覆盖活跃页面补注册及页面注销后迟到响应不得补注册。
-- 进程级临时副本在随机端口 `60332` 实测同一顺序：注册后 `open_tabs=1`、注销后为 0、迟到心跳未注册，进程退出码
-  为 0；随后同一端口重新绑定成功，证明端口已经实际释放。临时副本在验证后清理。
-- 当前权威用户数据只读校验通过：9 个月份实体无错误，`global.json` 修订为 32，用户默认配置有效。`git diff --check`
-  通过；验证没有改写真实 `data/`。
-
-## 2026-11-08：订阅与资产卡片、资产字段精简、基数总额及数据面板精简
-
-本轮按连续页面批注把本月订阅项目和资产条目改为彼此分隔的圆角卡片。活期、定期和投资条目统一精简为两行：
-第一行只有“项目”和删除按钮，第二行依次为较短的“金额”与“币种”；界面不再显示类型、地点/机构、用途或分类控件，
-条目类型由所在板块唯一决定。旧状态中的 `kind`、`location` 与 `purpose` 继续按既有 schema 兼容保留，未引入数据迁移
-或第二套状态。资产顶部两张组合指标卡改用按内容收紧的指标列距；删除数据面板通用的
-`FINANCIAL OVERVIEW / 预算数据面板` 页头。资产计算基数面板新增三币种基数合计折合人民币的只读输出，直接消费
-`web/assets/` 已有的 `baseTotal` 与完整性状态，没有复制第二套折算算法；外币均值缺失时继续显示“待补汇率”。
-README 已同步用户可见能力。
-
-验证结果：
-
-- 沙箱外 `.venv/Scripts/python.exe tests/run_checks.py` 对最终代码完整通过：145 项 Python 回归、24 个生产前端脚本
-  `node --check` 和全部非浏览器 Node 回归通过。沙箱内首次运行只有临时 Git 远程测试因 Windows MSYS 命名对象权限
-  被拒绝；该次没有计为通过，随后用相同命令在本机侧重跑通过。
-- 沙箱外 `node tests/annual_layout_browser.test.js` 通过桌面与 390px Edge 布局探针，覆盖订阅/资产独立圆角与间距、
-  ¥18,120.00 基数总额、紧凑指标间距、通用页头删除，以及三类资产条目都只含 `name / amount / currency` 三个控件；
-  两种宽度下项目单独占第一行、金额位于币种左侧且更窄，页面无水平溢出。
-  沙箱内 Edge 探针曾挂起且无输出，已终止，不计为通过。
-- GPT-6.1 Terra Max 使用隔离固定夹具完成前一轮五项视觉复核；本次字段精简又通过 Computer Use 在右侧隔离预览中
-  复查，活期与定期卡片均只显示“项目 / 金额 / 币种”，金额位于左侧短列。预览使用临时副本，没有读取或写入真实
-  `data/`；这项可视检查不作为 Yahoo 实时行情验证。
-- `git diff --check` 通过。自动化前后全部 `data/**/*.json` 的 SHA-256 逐文件一致；真实用户数据的既有未提交改动
-  保持原样，未被创建、格式化、回退或暂存。
-
-未执行 macOS/Safari 真机验收，也未把固定汇率夹具视为 Yahoo 实时行情验证。
-
-## 2026-11-06：默认订阅排序、区域汇总、月份范围与单份备份
-
-GPT-6 Astra Max 子代理先以只读反例定位四个独立根因：固定预算视图始终优先读取
-`Mainland` 对象；月份范围错误复用了“存在有效计算结果”的集合；默认订阅编辑器只过滤、不排序且改币种后不重绘；
-原备份实现没有能够安全删除旧快照的事务提交点。主智能体按职责 owner 修复，没有修改预算公式或为区域汇总建立
-第二套数据源。默认订阅只对显示副本按 CNY、HKD、USD 稳定排序；月份范围取全部已保存月份，图表仍只消费有效且
-未过期的结果；自定义范围列表保留键盘操作并提供固定高度纵向滚动条。用户指定的两段弹窗说明文字已经删除。
-
-备份稳定状态改为只保留最新一份完整 v2 快照。正常发布在状态、默认配置和备份操作同一锁序列内完成，只有新快照
-通过清单、摘要和整库恢复输入校验后才清理其它已识别快照；未知、损坏、符号链接或清理失败项目不会自动删除，接口会
-返回 `cleanupPending`。迁移与恢复事务延迟清理到提交后；清空后的不完整状态不会用仅含默认值的快照覆盖清空前恢复点。
-
-验证结果：
-
-- 沙箱外 `.venv/Scripts/python.exe tests/run_checks.py --browser` 完整通过：145 项 Python 回归、24 个生产前端脚本
-  `node --check`、全部 Node 回归及真实 Edge 的桌面/390px 无水平溢出检查通过。定向覆盖区域切换时 USD
-  `31.90 -> 19.90`、默认订阅币种重排与焦点恢复、2026-03 至 2026-11 全部范围选项、过期/待计算标记、滚动列表
-  键盘操作，以及备份发布失败、清理失败、未知目录、空状态、恢复/迁移提交和并发发布顺序。
-- GPT-6.1 Terra Max 子代理使用 Computer Use 在 1528x651 Edge 隔离预览中确认：两段指定说明文字均已消失；默认
-  订阅按 CNY、HKD、USD 排序，改币种后即时重排且保留焦点；数据管理只显示一份最新完整备份、最新单份保留文案及
-  无待清理警告；内地固定汇总为 31.90 USD。其 Edge 控制通道在继续切换区域时超时，因此境外 19.90 USD 与月份
-  列表的可视操作没有冒充已通过，分别以上述精确回归和 Edge 布局门禁作为证据。
-- 真实数据在操作前通过 v2 校验，包含 2026-03 至 2026-11 九个月份。用户明确授权后发布快照
-  `2026-11-06_19-32-41.135_UTC+0800_run-9a6614cb`，原因 `user-final-data-backup-2026-11-06`，含 11 个 JSON；
-  再次读取清单与全部 payload 校验成功。原 20 份已识别备份随后删除，目录最终只剩该 v2 快照，
-  `cleanupPending=false`。操作前后权威数据令牌均为
-  `5bf83ba554e0df10bf51b4d93ece5c97a25f5812a496eef4c65e8ee90070ee85`，证明备份替换没有改写用户状态。
-- `git diff --check` 通过；真实 `data/**/*.json` 的既有用户／程序改动保持未暂存，本轮实现和自动化验证没有格式化、
-  回退或用测试数据覆盖这些文件。
-
-旧备份目录已经按用户要求永久移除，不能从本项目的备份目录恢复；当前唯一快照是删除前完成并验证的最新完整恢复点。
-未执行 macOS/Safari 真机验收，不能把 Windows Edge 与自动化回归替代为 Mac 可视证据。
-
-## 2026-11-06：Yahoo 实时拉取与关闭页面端口释放修复
-
-GPT-6 Astra Max 子代理先以只读方式审计并构造反例，确认两个独立根因。Yahoo 启动探测调用
-`get_historical_rates` 时漏传关键字参数 `as_of`，所以请求会在真正访问 Yahoo 前失败；Windows 的 Python UTF-8
-mode 配合中文虚拟环境路径时，curl_cffi 还会因 Unicode CA 文件路径报 libcurl 错误 77。关闭页面方面，普通 PUT
-已经写入新 revision 但响应尚未回到浏览器时，最终 keepalive 包会用旧 revision 重放相同内容；后端把它误判成
-真实冲突，移除最后一个标签页后既不退出也不再复核，因而端口会一直保留。该竞态没有 macOS 专属分支，Safari
-只是更容易在关闭时暴露它。
-
-现行实现显式传入 `as_of`，为 Yahoo 的两条下载路径设置请求超时，并在最终错误中保留 download/history 的 TLS、
-限流或空数据原因。Windows UTF-8 mode 与系统 ANSI 编码不一致且 CA 路径包含非 ASCII 字符时，程序把原 CA 的
-完全相同字节原子发布到系统 ASCII 临时路径，再于导入 yfinance/curl_cffi 前指向该副本；TLS 校验没有关闭。
-月份与全局实体的旧 revision 只有在规范化业务内容与当前磁盘内容完全一致时才作为幂等成功，内容不同仍返回冲突；
-最后一个标签页的失败最终包会短延迟重试一次，新标签页注册会取消重试，真正冲突、载荷省略或备份失败仍让服务运行。
-
-验证结果：
-
-- 沙箱外 `.venv/Scripts/python.exe tests/run_checks.py --browser` 完整通过且无跳过：140 项 Python 回归、24 个
-  生产前端脚本 `node --check`、16 组 Node/Edge 回归共 90 项全部通过。覆盖月份/global 相同内容旧 revision
-  幂等、不同内容仍冲突、最终包组合保存、退出重试成功/真实冲突/新标签页取消，以及 CA 字节一致性、ASCII 路径、
-  UTF-8/ANSI 编码判定和两条 Yahoo 失败原因。第一次沙箱内全量运行只有临时本地 Git 远程用例被 Windows MSYS
-  命名对象权限拒绝；沙箱外同一命令通过，确认不是程序回归。
-- 实时只读探测中，修复后的 `api_network_check()` 在约 1.2 秒返回 `ok=true`；底层原始提供器同时取得 HKD 与
-  USD 的有效序列。另以 `python -X utf8` 复现原错误 77 后应用补丁重测，`ca_ascii=true` 且 HKD、USD 均取得
-  6 个有效样本。实时检查绕过磁盘缓存，没有写入 `data/rates/` 或用户状态。
-- `git diff --check` 通过。开始前已有的 `data/global.json` 与 `data/months/2026-04.json` 用户改动保持未暂存，
-  本轮没有创建、修改、格式化或回退任何 `data/**/*.json`。
-
-未在 macOS/Safari 真机上执行关闭窗口验收，因此不能把 Windows/单元反例替代为 Mac 实机证据；本轮证明的是
-平台无关竞态已被定向覆盖。若最终载荷确有不同内容冲突、超过 keepalive 限额，或退出备份失败，服务继续占用端口
-仍是防止数据丢失的预期行为。实时 Yahoo 检查只证明当时能建立连接并取得有效序列，不验证行情的市场准确性。
-
-## 2026-11-05：月度实体 v2 全面替换
-
-用户确认采用推荐的全面替换路线后，运行时权威状态已改为 `data/months/YYYY-MM.json` 与 `data/global.json`。
-每月实体保存来源默认 revision、行程、选项、每日/旅居标准、订阅、结果及单调 revision；固定预算依项目权威合同，
-由服务端从该月订阅快照确定性派生，不在 standards 中复制第二份可编辑金额。旧 `GET/PUT /api/state`、`POST /api/calculate`、
-五张月份映射的生产者/消费者、v1 合并/CAS/sequence 整文件写管线及其旧行为回归已经删除；v1 只剩一次性迁移解析器。
-
-服务端不变量包括：读取不创建；用户确认后的 `ensure` 是唯一新建入口并绑定默认配置 revision；未来月份拒绝建档；
-月份整体 PUT/DELETE/计算均使用 revision CAS；默认配置保存不读取或写入任何已有月份；输入变化令旧结果过期；
-单个损坏月份不隐藏其它月份；关闭页最终包若有任一冲突则不自动退出。前端只维护 `monthsByKey` 与独立 global 基线，
-同月冲突做字段级三方合并，不同月互不阻塞；首次编辑空月份仍须确认。
-
-迁移先严格校验 v1 与默认配置、建立只追加备份，在 staging 写入并回读全部月份，最后以 `global.json` 作为完成标记；
-原始 v1 字节和逐月来源/输出报告进入 `data/legacy/`，中断后可确定性续跑且重复启动幂等。数据管理新增显式恢复：
-清单/SHA-256 与当前原始字节令牌全部匹配后才发布，恢复前备份有效当前状态；损坏当前 JSON 的原始字节改存
-`data/legacy/recovery-*`，不会冒充有效快照。恢复失败回滚旧权威文件，成功后历史结果标记待重算，历史备份不改动。
-
-验证结果：
-
-- `.venv/Scripts/python.exe tests/run_checks.py --browser` 在沙箱外的 `.scratch/` 隔离副本完整通过：Python 入口与
-  `core/`、`application/` 编译通过，131 项 Python 回归通过，24 个生产前端脚本通过 `node --check`，16 组
-  Node/Edge 回归共 90 项通过。
-- 真实 Edge 探针覆盖 1280px 桌面与 390px 窄屏，预算页均无水平溢出；v2 回归覆盖读取不建档、未来月份拒绝、
-  首次编辑确认、逐月隔离、整体实体 CAS、非重叠字段三方合并、同字段冲突保留本机草稿、计算竞态、结果过期、
-  默认 revision 隔离、损坏月份隔离及关闭页冲突不退出。
-- 迁移与恢复反例覆盖未知/错误 v1 版本及未知顶层字段拒绝、v1/v2 共存时逐文档同源证明、BOM 与 LF/CRLF 原始字节
-  归档、既有归档冲突、staging 发布、pending 写入前/后及归档后报告前中断续跑、无 pending 的旧版续跑补建 v1
-  快照、重复启动幂等、迁移后 v2 检查点、清单/字节数/SHA-256 校验、
-  当前原始字节令牌冲突、损坏当前状态归档恢复，以及发布 `global.json` 失败后逐字节恢复原权威月份和全局文件。
-  备份目录列表只读 manifest 与文件元数据；恢复 UI 分开显示 v2 可恢复候选、旧 v1 人工回滚证据与损坏清单。
-- 用户明确授权后，在确认 8123 端口未监听并记录迁移前哈希后执行生产原地迁移。`app-state.json` 的迁移前 SHA-256
-  为 `83FFA6A9FC9CE1EB3CED91FA2F0DFCEA7F8F22FD7A6EAAD445ECB7F746B269BE`，原字节归档摘要完全一致；
-  `defaults.json` 迁移前后均为 `AFAA67D31FD94C5B89CA6EFF6E4AFB121F54490D534E1CBF5D8B72E281EA1ECE`。
-  2026-03 至 2026-11 共 9 个月份实体与 `global.json` 全部通过 v2 校验，revision 均为 1，选中月份为 2026-04，
-  Nomad Esim 在九个月均存在，报告 `unmigrated=[]`、`runtimeLegacyRead=false`、`dualWrite=false`；重复迁移返回
-  `v2-ready`。
-- 迁移前 v1 快照为 `2026-11-05_21-58-57.214_UTC+0800_run-bd00cd3f`；补建的迁移后 v2 检查点为
-  `2026-11-05_22-12-51.996_UTC+0800_run-097ce8c3`，含 9 个月份且创建前后全部权威数据哈希不变。实际 Uvicorn
-  只读启动后，health、months、global、meta、backups 及所有单月 GET 均成功，0 个损坏月份；停止后端口已释放。
-- 用户指定的 GPT-6.1 Terra Max 子代理独立构造了 v1/v2 不同源、BOM/换行、未知版本、pending 各中断点、无 pending
-  旧版续跑、非字符串清单路径及同长度 payload 篡改反例；这些反例推动修复后再次通过 35 项定向 Python、3 项备份
-  UI 与 2 项前端架构检查，最终复核未再发现 P1/P2。实际迁移报告生成于补丁前，故不含后来补建的 v2 检查点链接；
-  该检查点由独立 manifest reason 与 ID 定位，受保护的历史报告未被事后改写。
-- 未验证 macOS/Safari 真机、实时 Yahoo 市场数据准确性及真实远程仓库权限，这些外部边界不能由固定夹具与
-  Windows Edge 代替。`git diff --check` 通过。
-
-## 2026-11-05：两份审计报告第一阶段整改
-
-本轮先完成不依赖 v2 存储路线选择的高风险修复，未迁移或改写真实 `data/**/*.json`。月度实体从 v1 五张并行
-映射全面替换为 `data/months/YYYY-MM.json` 的方案、生产者/消费者、一次性迁移、回滚和验收门禁已写入
-`DEVELOPMENT_PLAN.md`；本段记录的是当时尚未选择路线的第一阶段边界，随后已按上节采用全面替换且未引入双写。
-
-已验证修复包括：空白月份初始化不再隐式建档，删除/清空当前月后普通保存不再复活；默认弹窗不再吸收月内临时
-地点或币种；目录已删除的幽灵订阅不再向后传播；计算请求期间输入变化时结果保存为过期；月份游标不参与内容
-CAS，状态与默认配置冲突会刷新 revision 基线并保留本机编辑；服务器故障期间的 localStorage 修改在恢复后由用户
-确认重同步；一次异常不会毒化后续保存队列。关闭载荷超过浏览器 keepalive 上限时只发轻量注销并让服务保持运行，
-后台标签页租约延长到 5 分钟，普通刷新保留 2 秒宽限期。
-
-底层与应用边界已验证：权威 JSON 使用唯一临时文件、完整短写重试、文件/目录同步和原子替换，替换失败保留旧文件；
-备份发布前逐个校验 JSON 对象；月度汇率不再向观测边界外推，重复行程日期可计算，所有时钟 `as_of` 由应用层显式
-传入；旧磁盘缓存也逐日校验，失败的强制刷新保留最后一个有效缓存；零金额固定币种不拉行情，内部 `rates_dict`
-不进入响应，未知额外预算币种被拒绝。启动前先检查端口，依赖增加兼容上限且安装脚本不再无条件升级。
-
-验证结果：
-
-- `.venv/Scripts/python.exe tests/run_checks.py` 在沙箱外的隔离副本通过：Python 编译、110 项 Python 回归、
-  24 个生产前端脚本语法检查，以及 14 组 Node 回归共 94 项全部通过。沙箱内第一次运行的唯一失败是临时本地
-  Git 远程推送被 Windows MSYS 命名对象权限拒绝；沙箱外重跑同一完整命令后通过。
-- `node tests/annual_layout_browser.test.js` 的独立 Edge 探针通过，继续覆盖桌面、390px 窄屏、分区顺序、局部滚动
-  与无水平溢出。
-- 新增最小反例覆盖原子替换失败、短写、损坏备份、端口占用、后台租约、超大关闭载荷、无效月份键、结果派生
-  选项不落盘、过期游标、损坏默认值防覆盖、缓存中间缺日、输入/计算竞态、删除复活、幽灵订阅、并发重试与本机
-  故障恢复。`git diff --check` 通过。
-
-## 2026-11-05：Spendee 风格浅色界面重设计
-
-本轮只调整页面表面视觉，不改变功能分区、DOM 顺序、桌面栅格、移动端断点或预算计算行为。公开可访问的
-Spendee 官网与 Web 登录页用于提取浅灰蓝背景、蓝灰文字、白色低阴影卡片、绿色强调和多色数据点缀；
-登录后的当前应用内部界面不可公开验证，因此没有把历史帮助页截图当作当前布局依据，也没有复制其品牌标志、
-设备插图、营销页排版或移动端轮播。
-
-`web/css/style.css` 统一切换为浅色设计令牌，并同步更新导航、上下文栏、卡片、表单、日历、结果摘要、
-资产指标、弹窗、提示和加载层。品牌亮绿 `#00c48c` 只作装饰；需要承载白字或小号状态文字的主操作使用
-深绿 `#00805f`。地点实底色同步加深，保证选中芯片和日历格上的白字可读。
-`web/analysis/index.js` 的图例、折线、tooltip、坐标轴和网格由深色硬编码改为同一浅色体系；样式和脚本
-缓存版本更新为 `20261105-spendee-light`。README 的用户可见界面说明同步更新。
-
-验证结果：
-
-- `.venv/Scripts/python.exe tests/run_checks.py` 在不含真实 `data/` 的临时项目副本中完成 Python 编译、
-  95 项 Python 回归、24 个生产前端脚本语法检查及 14 组 Node 回归共 84 项；全部通过。沙箱内的临时
-  Git 远程测试最初被 Windows MSYS 命名对象权限拒绝，沙箱外重跑完整命令后通过。
-- `node tests/annual_layout_browser.test.js` 的一次性 Edge 探针在沙箱外通过：断言页面背景、正文、白色
-  导航和卡片、深绿主按钮的新视觉合同，并继续覆盖 1280×900、390×844、分区顺序、表格局部滚动、
-  粘性导航及所有页面无水平溢出。沙箱内探针曾超时；该次不计为通过。
-- Codex 应用内浏览器使用不连接真实后端的静态本地服务完成桌面、390×844、数据面板和弹窗截图复核；
-  截图中的 HTTP 404 是隔离预览不提供 API 的预期边界，只作为视觉证据，不作为功能验证。
-- 自动化与视觉预览均未写入真实 `data/**/*.json`，也未调用实时 Yahoo。`git diff --check` 通过。
-
-## 2026-11-04：订阅永久取消、逐月默认金额与默认配置弹窗精简
-
-订阅逐月快照新增可选的 `retiredIds` 取消墓碑。用户在某月取消“计入默认”并确认后，取消月与更早月份的项目、
-金额和当月计入状态保持原样；已有后续月份删除该项目并累计墓碑，之后新建月份继续携带墓碑，因此即使默认目录
-仍保留同一 ID 也不会重新出现。旧快照缺少字段时按空数组读取，损坏、重复或与活动项目重叠的 ID 在应用边界拒绝。
-仍在默认目录且继续计入默认的项目，每个新月份重新使用目录标准金额；某月单独修改的金额只保存在该月。
-
-默认配置弹窗只渲染仍勾选“计入默认”且未被墓碑取消的项目。“各地点 / 币种每日固定预算 · 原可变预算”和
-旅居公式说明已删除；“＋ 新建定居地点”移到“每日与旅居预算标准”标题右侧。弹窗说明同步明确默认金额与
-逐月覆盖的边界。
-
-验证结果：
-
-- 隔离副本完成 Python 编译与模块编译；95 项 Python 回归中 94 项通过。唯一失败仍是临时本地 Git 远程推送
-  测试被 Windows 沙箱的 MSYS 命名对象权限拒绝；该测试没有访问真实远程或真实用户数据，订阅状态与默认值
-  相关 Python 回归全部通过。
-- 24 个生产前端脚本通过 `node --check`；排除独立浏览器脚本后，14 组 Node 回归共 84 项全部通过。新增回归
-  覆盖取消月和过去月份不变、清理已有后续月份、墓碑防止新月份复活、默认金额按月恢复、默认清单过滤和三处
-  标题区精简。
-- 独立合成数据预览在应用内浏览器实际打开并核对：新建定居地点按钮与主标题同一行，两段指定文字均已删除，
-  默认订阅卡片保持可编辑且说明文字正确。一次独立 Edge 自动布局脚本在本轮环境中未返回结果，已只终止本次
-  测试进程；因此不把该项记为通过。
-- 自动化和预览均未读取或写入真实用户 JSON。检查前后 `data/app-state.json` 的 SHA-256 均为
-  `371A9803CD2A9E821F5225FA61F14C54BC6BB3F6CE2FA55C62CFA76196207AF7`，`data/defaults.json` 均为
-  `98E34A9C5C5B00C9B3AA25E29B8808D52FB88D2D05E3FFDF84F63F6F9755F583`。`git diff --check` 通过。
-
-## 2026-11-04：预算汇率精简、订阅区域适用与用户数据上传门禁
-
-月度计算不再追加或推导人民币替代展示行情，只向行情层传入预算实际使用的币种；CNY 继续由底层直接生成
-恒等汇率 1。独立月度行情 HTTP 路由、计算响应中的图表序列、前端状态、页面分区、模块装配与图表实现均已
-删除，数据面板只保留年度总览和资产管理。当时为 Yahoo 启动探测设置了独立墙钟上限，超时或数据源失败
-只报告本次 Yahoo 请求状态，不再把它直接诊断为本机网络或 VPN 故障；外层无法强制中断内部备援链的后续修正见本报告顶部。
-
-订阅逐月快照和默认目录新增 `appliesTo: {Mainland, Overseas}`。旧数据缺失整个字段时兼容为两个区域都适用；
-新卡片默认两项都勾选，界面不允许同时取消。订阅模块按当前区域过滤卡片，并分别计算内地和海外的
-CNY/HKD/USD 固定预算；只适用一个区域的卡片不会在另一区域显示或计入。地点选项在本月卡片和默认订阅卡片
-中都使用带两个复选框的下拉菜单。
-
-用户数据上传改为显式授权：程序不会因启动、退出、普通保存或一般代码提交自动上传用户 JSON；页面只有在用户
-点击并确认后才发送 `{user_confirmed: true}`，服务端请求模型与仓库用例都会拒绝缺少确认的调用。项目规则同时
-要求普通提交和推送排除 `data/**/*.json`。
-
-验证结果：
-
-- 隔离副本完成 Python 编译、模块编译和 94 项回归；其中 93 项通过。唯一未完成项是临时 Git 远程推送回归：
-  Windows 沙箱阻止 MSYS 命名对象，沙箱外重跑又因本轮“用户数据默认不上传”安全门禁被拒绝。显式上传确认
-  单测已单独通过；没有对真实远程仓库执行推送。
-- 24 个生产前端脚本通过 `node --check`；14 组非浏览器 Node 回归共 83 项全部通过。覆盖订阅区域筛选、
-  两区域独立汇总、旧字段兼容、默认卡片、至少保留一个区域、三币种新增、双勾选状态、月度行情模块删除、
-  上传请求确认字段、网络中性提示、模块装配与异步竞态。
-- 一次性真实 Edge 探针使用本地固定 API 夹具通过 1 项布局回归：1280px 下三币种订阅卡并排，地点菜单文字
-  完整，数据面板仅有两个分区；390px 下各预算页面无页面级水平溢出。
-- 路由枚举确认不存在独立月度行情端点；全仓静态检索确认生产代码、测试夹具与当前文档中没有被删除行情的
-  ticker、币种代码或前端模块引用。`git diff --check` 通过。
-- 自动化没有调用实时 Yahoo，也没有写入真实 `data/**/*.json`。工作期间 `data/app-state.json` 曾由外部程序
-  在 2026-11-04 04:58:41 UTC 更新；该用户变化保持原样。验证阶段结束时其 SHA-256 稳定为
-  `92CED5CE68049C4ECE324B68427D99615FCEAA7FF2E31988A574B644637329E0`，`data/defaults.json` 稳定为
-  `C81B61F229DC275DC5ACCD2396E3CC30E18299C046BBBB393ECE1A8321CBEF7B`。
-
-本轮未验证 macOS/Safari 真机或实时 Yahoo 返回的市场准确性；固定行情与 Windows Edge 不能替代这两项外部验证。
-
-## 2026-11-02：资产三币种计算基数
-
-资产计算基数由单一 CNY 数值升级为 CNY、HKD、USD 三个非负金额，至少一种必须大于 0。资产模块使用与资产条目
-相同的最近 365 天实际交易日 `Close` 均值把三种基数分别折合人民币，再计算“当前资产总额 ÷ 折合后基数”。
-旧版数值型 `calculationBase` 在应用状态边界按纯 CNY 读取并规范为三币种对象；前端下一次编辑只写新结构，
-不维护双字段。若外币基数需要的行情缺失，资产总额仍可独立完整显示，但相对计算基数明确标为“待补汇率”。
-
-界面把三种基数输入并排放在左侧，HKD/USD 只读汇率卡片缩窄；公共交易日数量、日期区间和失败说明继续放在
-卡片底部，避免压缩后丢失行情来源信息。
-
-最终运行 `.venv/Scripts/python.exe tests/run_checks.py --browser`，退出码为 0：
-
-- Python 89 项测试通过，新增覆盖旧数值基数规范化、三币种对象校验、全零及未知币种拒绝。
-- 25 个生产前端脚本通过 `node --check`；14 组 Node/浏览器测试共 79 项通过，覆盖三币种折算、保存作用域、
-  基数缺汇率与旧数值兼容。
-- 真实 Edge 探针通过：桌面端三个基数输入并排，两个只读汇率卡片宽度均不超过 130px；390×844 下无页面级
-  水平溢出。`git diff --check` 通过。
-- 全部自动化使用隔离 `.scratch` 数据；真实 `data/app-state.json` 的既有未提交修改未被读取、格式化或暂存。
-
-## 2026-11-02：顶部悬浮导航、日历比例与资产最近一年均值
-
-本轮按页面批注保留液态玻璃外观并把全局导航固定为 `position: sticky`；滚动后只有全局栏保持在视口顶部，
-预算筛选栏继续随页面滚动。订阅管理和行程安排标题下的两段指定说明文字已删除。日历撤销上一轮固定高度压缩，
-日期格恢复原有 `aspect-ratio: 1.2`、4px 间距和原输入区尺寸。后续批注把本月订阅行的勾选文案改为“计入默认”并
-为其保留完整宽度，删除默认配置中指定的预算说明文字，同时把数据面板导航调整为当时的三个分区；其中月度行情分区已在后续版本移除。
-
-资产管理顶部由四张单指标卡重排为两张按内容定宽的组合卡：资产规模卡只显示总额与相对计算基数，配置指标卡
-只显示现金率、投资资产率和新增的存款率，后续指标空间保留在整行右侧而非卡片内部。币种结构改为一条按
-CNY、HKD、USD 固定顺序排列的堆叠进度条，资产输入改变时同步重绘占比。资产 HKD / USD 换算不再读取旧手填值；新增
-`GET /api/asset-rates` 按截至当日最近 365 个自然日下载实际交易日 `Close`，对每种币种直接求算术平均。
-CNY 恒为 1；任一外币失败时，该币种资产不计入完整总额并明确标为待补汇率。旧状态里的 `rates` 字段只兼容保留，
-本轮没有迁移或删除用户数据。
-
-最终运行 `.venv/Scripts/python.exe tests/run_checks.py --browser`，退出码为 0：
-
-- Python 88 项测试通过，新增覆盖 365 天含首尾边界、资产汇率 HTTP 路由、实际交易日 `Close` 均值及旧手填值隔离。
-- 25 个生产前端脚本通过 `node --check`；14 组 Node/浏览器测试共 78 项通过。资产回归覆盖自动均值、部分失败、
-  存款率、组合指标卡、单条 CNY/HKD/USD 堆叠进度条和资产状态独立持久化。
-- 真实 Edge 探针通过：滚动后全局栏保持在 12px 顶部偏移；日历日期格宽高比为 1.2；桌面端两张组合指标卡并排、
-  第二张卡片右侧保留 120px 以上整行空白，HKD / USD 只读均值正确展示，币种堆叠顺序固定为 CNY、HKD、USD，
-  活期/定期/投资三栏保持原布局；390×844 下各页面无页面级水平溢出。
-- `git diff --check` 通过。所有自动化均使用固定行情与隔离 `.scratch` 数据，没有读取实时 Yahoo 结果作为通过证据，
-  也没有创建、修改、格式化、删除或回退真实 `data/**/*.json`。
-
-本轮未验证 macOS/Safari 真机，也未验证运行当日 Yahoo Finance 返回值的市场准确性；固定夹具与真实 Edge 布局
-不能替代这两项外部验证。
-
-## 2026-11-02：订阅固定预算迁移、保存修复与紧凑布局
-
-本轮把订阅项目改为每月固定预算的唯一金额来源：月付使用填入金额，年付使用金额除以 12 的月均值，
-CNY / HKD / USD 汇总同时作为内地与境外的只读固定标准。月份覆盖不再保存或恢复手工 `fixed` / `extra`；
-第一次正常状态写入若发现旧字段，必须先创建 `pre-subscription-fixed-migration` 不可变快照，备份失败则拒绝
-写盘。历史订阅快照、每日/旅居标准、行程和结果保留；旧预算模型结果标为过期，避免混入月份比较。
-
-订阅名称与金额改为在 `input` 事件立即更新内存并进入唯一保存队列，不再依赖失焦后的 `change`；输入期间
-不重建节点。主订阅页按三种币种并排成紧凑卡片，下拉选项显式使用深色文字/白色背景；默认配置弹窗移除
-手工固定与兼容额外预算入口，只保留每日/旅居预算和默认订阅目录。日历日期格固定为 28px，高度明显收窄。
-应用层只把实际预算币种汇率传给底层公式；当时保留的额外展示行情及响应字段已在后续版本移除，CNY 计算汇率恒为 1。
-
-最终命令为 `.venv/Scripts/python.exe tests/run_checks.py --browser`，在不含真实 `data/` 的 `.scratch`
-临时副本运行；退出码为 0。
-完成最后一轮日历压缩后，另行重跑 `node tests/annual_layout_browser.test.js`，退出码同样为 0。
-
-- Python 86 项测试通过，覆盖旧月份固定/额外字段隔离、迁移前备份、备份失败阻止写入、预算币种输入边界、
-  订阅与资产状态、月度/年度、并发持久化、仓库上传和架构门禁。
-- 25 个生产前端脚本通过 `node --check`；14 组 Node/浏览器测试共 78 项通过。新增回归覆盖年付除以 12、
-  未失焦保存、逐月隔离、只读固定预算、默认订阅输入稳定性、旧结果过期兼容与两张结果明细卡。
-- 真实 Edge 探针通过：1280×900 下 CNY / HKD / USD 三栏并排且固定预算无输入入口；1191×668 下
-  日历卡不高于 330px、日期格不高于 30px；390×844 下各预算页无页面级水平溢出，下拉选项前景与背景可区分。
-- 自动化全部使用固定行情、临时 Git 远程和隔离数据副本；本轮没有创建、修改、格式化、删除或回退真实
-  `data/**/*.json`。真实 `data/app-state.json` 的既有未提交变化继续保留，迁移只会在用户后续正常保存时由
-  生产管线先备份再执行。
-
-本轮未验证 macOS/Safari 真机、实时 Yahoo 行情准确性或真实远程仓库权限；这些不能由固定行情和 Windows
-Edge 探针推断。
-
-## 2026-11-01：订阅管理、资产管理与运行结束备份
-
-本轮把订阅管理移为预算标准之前的独立子分区；当月页面只控制项目是否计入本月，默认配置弹窗
-分成“预算金额标准”和“订阅项目管理”两部分，“计入默认”只在后者维护。每个月仍保存独立订阅
-快照：修改当前月不会反写过去月份，新月份使用当时已经保存的默认订阅目录生成；月付和年付项目
-均只在明确勾选的月份计入，年付金额不自动除以 12。资产管理的活期、定期和投资改为三个同级卡片，
-并继续保存可编辑计算基数、手工 HKD/USD 参考汇率及各类资产条目；缺少外币参考汇率时明确标为
-不完整，不生成虚假完整占比。
-
-新增 `application/backups/` 作为唯一备份职责模块。服务器每次正常运行结束或最后一个标签页触发
-自动退出前，把 `data/app-state.json` 与 `data/defaults.json` 原样复制到一个新的只增不改快照目录；
-目录名采用 `YYYY-MM-DD_HH-MM-SS.mmm_UTC+0800_run-xxxxxxxx`，清单记录时间、原因、大小和 SHA-256。
-既有快照不被覆盖、改写或清理，汇率缓存不进入备份，预算计算和 HTTP 接口也不扫描备份目录；备份
-失败时最后标签页关闭流程不会强制退出，以免把“已退出”误当成“已完成备份”。
-
-最终命令为 `.venv/Scripts/python.exe tests/run_checks.py --browser`，在项目内不含真实 `data/`
-的 `.scratch` 临时副本运行；退出码为 0。
-
-- Python 83 项测试通过，包含备份目录命名、清单哈希、只增不改、汇率缓存排除、备份失败阻止退出，
-  以及订阅/资产严格状态校验、旧状态兼容、月度/年度、默认值、仓库上传和多标签并发回归。
-- 25 个生产前端脚本通过 `node --check`；14 组 Node 测试共 77 项通过。新增回归覆盖独立订阅页、
-  旧月份默认标记首次迁入默认目录草稿、当月不显示“计入默认”、币种汇总、年付整笔计入、跨月
-  隔离、资产换算、缺失汇率提示和资产独立保存作用域。
-- 真实 Edge 布局探针通过：1280×900 下既有年度双栏保持不变；390×844 下预算标准、行程、
-  结果及资产管理都没有页面级水平溢出；桌面端三类资产卡片按同一行排列，订阅行和资产条目按
-  断点转为纵向布局。
-- Python/前端架构门禁通过；新增 `web/subscriptions/` 与 `web/assets/` 已同步模块清单、静态装载、
-  显式依赖、状态契约、README 与项目职责路由。预算公式仍只在 `core/budget/`；前端把订阅合计
-  作为显式额外预算标准传入，不让底层读取界面状态。
-- 自动化使用固定行情、临时 Git 远程和无真实数据副本；`git diff -- data` 为空。只读核对确认真实
-  状态仍包含 2026-03 至 2026-10。用于用户批注的右侧预览运行在
-  `.scratch/annotation-preview-01a1977d` 的隔离数据副本，因此预览中的月份不代表真实文件，且未读取
-  或写入真实 `data/**/*.json`。
-
-本轮未验证 macOS/Safari 真机、实时 Yahoo 行情准确性或真实远程仓库权限；资产换算的 HKD/USD
-参考汇率由用户手工提供，因此本轮验证只覆盖换算与不完整状态逻辑，不代表任何时点的真实资产估值。
-
-## 2026-11-01：深色 Liquid Glass、启动自动更新与统计子分区
-
-本轮按浏览器批注把月份切换并入悬浮全局栏，把居住区域、旅居开关、预算子页签和更新操作
-合并为三段式上下文栏；预算页改为深色界面并移除确认标准门禁和两段说明文本。统计面板新增
-当时的「年度总览 / 月度行情」子分区（后者已在后续版本移除），月份比较明细改为折线悬停提示；
-全年输入固定为 CNY、HKD、USD。程序启动时自动加载年度行情并更新全年预算，也会对当前有
-行程的月份自动更新月度预算，两个手动更新按钮仍保留且自动过程不会强制切换页签。
-
-最终命令为 `.venv/Scripts/python.exe tests/run_checks.py --browser`，在项目内不含真实 `data/`
-的 `.scratch` 临时副本运行；退出码为 0。
-
-- Python 73 项测试通过，包含当时的展示行情推导、月初上月均值回退、应用计算响应、年度
-  三币种、状态兼容与只上传预算/行程和默认标准的临时 Git 回归。
-- 23 个生产前端脚本通过 `node --check`；13 组 Node 测试共 70 项通过，覆盖启动自动更新、
-  取消确认门禁、当时的月度行情首图、折线悬停明细、空月份确认、币种顺序、模块装配和持久化。
-- 真实 Edge 布局探针通过：1280×900 下全局栏有模糊和悬浮边距，月份控件位于栏内，预算
-  选项/子导航/操作依次分列；统计子导航位于上下文栏正中，全年表仅三种货币。390×844 下
-  年度卡片改为单列，各预算子页无页面级水平溢出，宽表仅在自身容器内滚动。
-- 另在不含真实用户数据的本地模拟服务中用 Codex 浏览器作视觉复核：预算页为深色背景，
-  恢复按钮位于当月标题右侧；统计汇率页只显示居中的两个子分区，首张图和首行统计均为
-  当时的人民币展示行情，且没有 CNY 显示开关；该行情页面已在后续版本移除。
-- Python/前端架构门禁通过；自动更新编排留在 `web/shell/`，预算公式仍只在 `core/budget/`，
-  当时的展示行情推导留在 `core/rates/`，前端只消费应用层 HTTP 响应；该推导已在后续版本删除。
-- 自动化使用固定行情和临时 Git 远程，没有调用实时 Yahoo、真实远程或真实数据写接口。
-  开始与结束时 `data/app-state.json`、`data/defaults.json`、`data/rates/2026-10.json` 都保持
-  原有未提交状态；本轮没有创建、修改、格式化、删除或回退任何真实 `data/**/*.json`。
-
-没有行程的空月份仍按新增确认契约保持不自动创建、不自动计算，以免启动流程静默生成月份数据。
-本轮未验证 macOS/Safari 真机、实时 Yahoo 的当日数据可用性或真实远程仓库权限；这些不能从
-固定行情、Windows Edge 和隔离视觉预览推断。
-
-## 2026-11-01：月初汇率回退、统计面板与 Spendee 风格改版
-
-本轮实现当前月 1 日无行情时使用上一个自然月平均汇率、统一币种顺序、空月份新增确认、
-预算计算/统计面板顶部导航、计算时自动获取月度行情、预算与行程数据上传范围，以及
-Spendee 风格的页面视觉调整。保存的 Spendee 页面、选课工具导航样式和既有三层项目只作
-只读参考；生产调用仍保持 `web → application → core`。
-
-最终命令为 `.venv/Scripts/python.exe tests/run_checks.py --browser`。运行器在 `.scratch/`
-建立不含真实 `data/` 的临时项目副本；临时 Git 远程、固定行情和独立 Edge 配置均在隔离
-环境中创建并自动清理。最终退出码为 0。
-
-- Python 73 项测试通过，覆盖月初回退的成功、非首日拒绝、上月失败和 1 月跨年边界，
-  HTTP 计算响应中的来源元数据，币种顺序，以及只提交 `app-state.json` / `defaults.json`
-  而保留汇率缓存本地修改的临时 Git 上传。
-- 23 个自有前端 JavaScript 文件通过语法检查；12 组 Node 测试共 67 项通过，覆盖空月份
-  确认/取消、统计面板不独立请求月度行情、顶部模块装配、币种顺序、异步切月、状态管线、
-  默认标准、年度预算和结果兼容。
-- 真实 Edge 探针通过：1280×900 桌面端全年预算与月份比较并排，390×844 手机端改为单列，
-  页面无水平溢出且宽表只在自己的容器中滚动。首轮探针发现全年金额输入被汇率区推到首屏
-  之外；调整统计面板阅读顺序后复测通过。独立 Terra/Max 浏览器复核又发现行程页的自动
-  最小列宽会把 390px 页面撑到 435px；将响应式行程列和七列日历改为可收缩列，并把探针
-  扩展到预算标准、行程和结果页后，`clientWidth` 与页面 `scrollWidth` 均保持 390px。
-- Python 与前端架构门禁通过；新增 `web/navigation/` 已进入模块清单、静态脚本装载和显式
-  依赖装配，月度模块不再反向依赖页面外壳。
-- 自动化未调用实时 Yahoo Finance、真实 Git 远程或真实用户数据写接口。开始前已有
-  `data/app-state.json`、`data/defaults.json` 和 `data/rates/2026-10.json` 的未提交变化；
-  本轮没有对这些真实 JSON 执行创建、修改、删除、格式化或回退操作，结束时仍保留原状态。
-
-未验证 macOS/Safari 真机、实时 Yahoo 在每月 1 日的实际返回形态，以及真实远程仓库权限；
-这些不能由固定行情、临时本地远程和 Windows Edge 结果推断。
-
-## 2026-10-15：三层模块重构
-
-本轮将生产代码拆为 `core/`、`application/`、`web/`，保留原启动命令、HTTP 接口和用户
-JSON 结构。选课工具只作架构参考，未修改其内容。模块职责与调用规则记录在 `AGENTS.md`，
-安装、使用和目录说明记录在 `README.md`。
-
-验证命令为 `.venv/Scripts/python.exe tests/run_checks.py --browser`。运行器把源码复制到
-项目内 `.scratch/` 的临时副本，不复制真实 `data/`，测试产生的文件和临时 Git 远程均留在
-副本内；最终运行退出码为 0，临时副本自动清理。
-
-- Python 3.12 编译入口及全部 `core/`、`application/` 模块通过。
-- Python 67 项测试通过：既有计算、年度 Close、状态冲突及顺序控制、默认值原子性、删除、
-  上传和标签页租约回归；新增架构门禁、HTTP 调用链、静态资源服务及兼容入口回归。
-- 22 个自有前端 JS 文件语法检查通过。10 组 Node 测试共 64 项通过，0 失败、0 跳过，
-  覆盖单一保存管线、标准编辑、异步竞态、独立年度状态、结果展示、模块装配和架构边界。
-- 真实 Edge 布局检查通过：1280px 桌面两栏、390px 窄屏单栏和表格容器滚动。采用独立
-  临时浏览器配置及固定 API 响应，未连接真实预算数据或实时行情。
-- 实际 ASGI 应用的 HTML 与全部脚本路径均返回对应静态文件；月度和年度接口集成测试
-  贯穿请求模型、应用模块、固定行情提供器及底层计算，状态和默认值写入仅用临时数据。
-- 兼容入口保留列表、DataFrame 和一次性迭代器行程输入；提供显式汇率也会拒绝非法月份。
-  底层预算计算现在要求显式标准和汇率，不隐式读取用户默认值或下载行情。
-- Python 门禁验证模块目录、公开入口、反向依赖、跨模块内部导入、静态循环和纯计算 I/O
-  边界；前端门禁验证目录清单、脚本顺序、依赖声明及显式工厂注入。
-- `git diff --check` 通过。开始时已有 `data/app-state.json` 和 `data/rates/2026-10.json`
-  的未提交修改；结束时全部 10 份真实 JSON 的 SHA-256 与开始时一致，原有变化保持原样。
-
-浏览器夹具曾缺少年度结果的观测数量，导致旧结果按既有规则被标记为过期；该失败也在
-重构前副本复现。本轮补齐固定夹具与行情的观测数量，没有改变生产年度失效规则。
-
-本轮未验证 macOS/Safari 真机、实时 Yahoo 可用性或应用内的真实数据上传；这些不能从 Windows
-Edge、固定行情或临时 Git 远程的测试结果推断。
-
-## 2026-09-28：历史验证记录
-
-### 范围
-
-本轮验证覆盖全年预算新增功能，以及月度计算、汇率缓存、状态持久化、多标签并发、默认标准、数据删除和项目规则整理。自动化测试不写入 `data/**/*.json`，不请求实时 Yahoo Finance，也不操作用户已有浏览器进程。
-
-### 已验证
-
-- `functions.py`、`main_web.py` 已通过 Python 3.12 `py_compile`。
-- Python 单元测试 48 条全部通过：年度实际交易日 `Close`、年份与 `as_of` 边界、未舍入年均汇率、金额与总额一致性、异常数值、CNY 恒等汇率、年度状态兼容与墓碑、损坏状态拒绝、多标签 CAS 与写入顺序、Safari 标签页心跳租约、默认值原子性、月度缓存新鲜度、删除全量校验、既有月度算法明细及仓库上传。
-- Node 行为测试 57 条全部通过：状态单一写入管线、初始化只读门禁、bfcache 生命周期、标签页心跳、61 个月历史数据保留、默认标准编辑、输入焦点、月度明细、月度异步切月竞态、年度汇率与计算、年度切年竞态、过期结果和删除失败回滚。
-- `web/js/app.js`、`tests/helpers/dom-stub.js`、`tests/helpers/browser-probe.js` 均通过 `node --check`。
-- `git diff --check` 通过；`git diff -- data` 为空，真实 `data/**/*.json` 未被测试或本轮实现改动。
-
-### 已确认的行为
-
-- 年度算法只平均所选年份 1 月 1 日至截至日的实际 `Close`，不补周末或节假日，不回退到 `Adj Close`，也不复用月度 `(Open + Close) / 2` 与日历日填充逻辑。
-- 年度金额和紧凑结果按年份进入既有唯一状态管线，原始行情不持久化；年度编辑不生成月度标准快照。月度算法保持原有语义。
-- 普通状态 PUT 在并发冲突时全有或全无；同一标签页的迟到旧请求不能覆盖新请求。关闭页注销只抢救无冲突逻辑组；Safari 漏发关闭事件时，后端会在约 20 秒租约超时后清理失联标签页并触发退出。
-- 服务器状态尚未读取或读取失败时页面保持只读，避免旧 localStorage 回写；localStorage 的 60 月容量裁剪不会生成服务器删除墓碑。
-- 默认标准保存与恢复使用 `defaults_revision` 乐观并发校验；文件删除或写入失败不会先改变进程内默认值。
-- 月度与年度行情请求均防止迟到响应覆盖当前选择；月度计算期间切月时，结果仍保存到发起月份且不污染当前月份。
-- 当前月缓存必须在当天刷新才算新鲜；历史月缓存必须覆盖完整月。批量删除在任何文件变更前校验全部月份。
-
-### 环境限制
-
-- 当前验证环境没有 macOS Safari；Safari 关闭信号丢失场景通过前端心跳桩和后端租约超时单元测试复现，未在 Safari 真机上计时验证。正常关闭仍走即时注销，兜底退出上限约为 20 秒加配置的自动关闭宽限期。
-- 真实浏览器布局 smoke 已实现桌面 1280px 与手机 390px 断言，但受限环境中的独立 Edge renderer 在调试端点就绪前退出，测试安全标记为 `SKIP`。因此最终像素布局未在真实浏览器中验证；DOM 行为、响应式结构和样式语法已由自动化测试及静态检查覆盖。
-- 未调用实时 Yahoo Finance；行情源的在线可用性和实时返回格式未在本轮验证。程序仍通过网络检测、严格行情规范化和逐币种错误提示处理该外部依赖。
+# Validation Report
+
+## 2026-11-29 English Interface Release
+
+The English release is based on the published Chinese `main` commit `2f43c80`. It inherits the tracked data tree from that commit. Saved record values, user-entered names, and compatibility keys keep their original representation.
+
+- **Isolated regression.** On Windows with Python 3.12.5 and Node.js 24.22.0, `python tests/run_checks.py --browser` passed 169 Python tests, syntax checks for 24 first-party JavaScript files, and 107 Node tests across 16 files. This included desktop and 390 px runs in Edge and an English rendering check for warnings saved by the Chinese release.
+- **Calculation and migration parity.** Fixed-rate fixtures produced identical monthly and annual calculation results in both editions. The v1 migration generated identical hashes for two synthetic month documents and the global document. The HTML structure, CSS rules, and ECharts asset matched the Chinese release.
+- **Interactive browser check.** An isolated FastAPI preview calculated a synthetic three-day Shenzhen itinerary at CNY 240 and displayed the same amount with English labels after reload. The check also exercised default settings, subscriptions, the annual overview, and assets. With populated result tables at 390 px, both editions scroll horizontally. In both editions, keyboard focus can reach the background while the default settings dialog is open.
+
+The checks used synthetic data and fixed exchange rates. Live Yahoo Finance and macOS/Safari were outside the test scope.
+
+The following entries record project validation before the English localization.
+
+## 2026-11-28 Project Review and Remediation
+
+The review covered browser launch, HTTP assembly, state and backup transactions, Git uploads, budget calculations, rate caching, static module assembly, and compatibility entry points. The following reproductions used synthetic data, temporary project copies, and local test repositories.
+
+- **Consecutive edits and tab conflicts.** Delaying the month and global PUT responses and editing again while the requests were pending confirmed that the final input reached disk. Separate tabs editing different years or assets merged automatically. A conflict on the same editable field preserved the pending draft on both ordinary save and close-time replay. An HTTP success missing the entity or revision was attempted once and preserved the current page's edit.
+- **Calculation result ownership.** One tab recalculated a monthly result while another used a stale baseline to update the itinerary. The real backend preserved the latest calculation details, marked them pending recalculation, and allowed subsequent saves. An annual response arriving after an input change could not restore the old inputs. The server also checked saved annual details against the three currency amounts for the year. It retained the original details and marked the result stale when a legacy foreign currency still contributed to the total.
+- **Drafts and subscription inheritance.** Two drafts changed the 2025 and 2026 amounts from 1 to 11 and 22 respectively. Recovering them one at a time preserved both edits and the third year. The server applied catalog inheritance when creating a month. An offline first-month draft merged subscriptions by ID when another tab created the month first. The checks covered legacy drafts missing `retiredIds`. Closing a clean page after an unsynced page also kept the server running. Failed saves, an incorrect restore confirmation, and late unregister requests could not remove the draft prematurely.
+- **Backup and restore.** A new month created from an empty store could be backed up and read after a restart. After creating, backing up, editing, deleting, and restoring a month, an old revision could not delete the restored version. Invalid currency types and excessive amounts were reported at the offending fields. Corrupt months remained isolated, and explicit restore retained the corrupt original bytes. Before publication, new snapshots were checked for complete structure and digests. Routine listing and cleanup of published snapshots read only manifests, verification records, and file metadata. Tests covered retaining snapshots with same-length overwrites, a changed manifest digest, missing legacy verification records, and extra files. Interrupting legacy migration before or after archiving still allowed rebuilding the checkpoint from current authoritative files.
+- **Upload and local service boundaries.** Temporary Git working and bare repositories verified the remote file tree, existing staged entries, and pushed commit ID. Unpushed history beyond budget data blocked uploads. A code commit made by another Git client after verification was excluded from the push. Launching directly through the ASGI lifespan ran migration and produced a normal shutdown backup. Loopback Origin accepted an implicit default port and explicit port 80. Writes from other ports were rejected.
+- **Calculation and UI.** Fixtures covered the monthly cutoff, CNY identity rate, zero foreign currency amounts, and annual actual trading-day closes. In interactive checks, a CNY 120 annual subscription displayed a monthly equivalent of 10.00. Annual inputs of 12,345, 2,000, and 300 for 2025 converted to CNY 16,245 at rates of 1, 0.9, and 7. Edits while switching years persisted after reload. A 390 px viewport had previously produced a 423 px page width. New browser assertions cover the start and end selectors, the expanded end-month menu, and overall page width.
+- **Removal and consolidation.** Removed an old monthly result write entry point, unreachable custom fixed currency handling, and extra details rendering. The selected monthly entity's calculation endpoint publishes its details, the server owns subscription inheritance at month creation, and the owning modules share annual amount validation and close summary assembly. The legacy public Python API and migration reads remain available.
+
+The final Windows run used Python 3.12.5 and Node.js 24.22.0 with `.\.venv\Scripts\python.exe tests/run_checks.py --browser`. All 169 Python regressions, syntax checks for 24 first-party JavaScript files, and all 16 Node test files passed. Node reported 104 passes and zero skips. Backend and frontend architecture checks and Edge at 1280 px wide and 390 × 844 ran. `git diff --check` passed.
+
+Initial browser interaction used an isolated local HTTP service with fixed rate data. The earlier interactive session disconnected before the narrow layout fix, so follow-up verification used automated Edge. Live Yahoo requests, a real remote push, and macOS and Safari hardware checks were outside this run. Real user data and backups were excluded from tests.
+
+## 2026-11-08 Late Heartbeats After a Page Closes
+
+When the last browser page closes, a frontend `/api/tabs/heartbeat` request may already be in flight. The `pagehide` call to `/api/tabs/unregister` could arrive first and remove the last tab. The old implementation treated a later heartbeat as implicit registration, creating the same tab ID again and canceling the shutdown timer. The process kept the port open. The backend now renews only registered IDs and returns `registered`. A live page whose first registration was lost explicitly calls the register endpoint. Late responses cannot register a page that has already unregistered.
+
+Verification results
+
+- `.venv/Scripts/python.exe tests/run_checks.py --browser` passed in an isolated temporary copy, including 146 Python regressions, `node --check` on 24 production frontend scripts, all Node regressions, and real Edge checks at desktop and 390 px widths.
+- A new backend regression registered, unregistered, and sent a late heartbeat. It asserted `registered=false`, zero open tabs, and retention of the scheduled shutdown. The frontend regressions covered explicit re-registration of a live page and prevention of re-registration by a late response after unregistering.
+- A temporary process-level test ran the same sequence on random port `60332`. Registration produced `open_tabs=1`, unregistering reduced it to zero, the late heartbeat did not register, and the process exited with code 0. The same port could immediately be rebound. The temporary copy was cleaned up.
+- A read-only check of the authoritative data passed. Nine month entities had no errors, `global.json` had revision 32, and user default settings were valid. `git diff --check` passed. Real `data/` files stayed intact.
+
+## 2026-11-08 Subscription and Asset Cards, Asset Fields and Baseline Total, and Dashboard Cleanup
+
+Page feedback led to separate rounded cards for current-month subscriptions and assets. Demand deposits, time deposits, and investments use two rows per card. The first contains the item and delete button, and the second contains a narrower amount field followed by currency. The containing section determines the item type, and the type, location or institution, purpose, and category controls were removed. The existing schema preserves `kind`, `location`, and `purpose` for compatibility without migration or duplicate state. The two combined asset metric cards use tighter, content-based column spacing. The general **Financial Overview / Budget Dashboard** header was removed. The asset baseline panel now shows a read-only CNY total across its three currencies using `web/assets/`'s existing `baseTotal` and completeness state. Missing foreign rates are still marked as pending. The README was updated for the user-facing changes.
+
+Verification results
+
+- `.venv/Scripts/python.exe tests/run_checks.py` passed for the final code outside the sandbox with 145 Python regressions, `node --check` on 24 production frontend scripts, and all non-browser Node regressions. The first sandbox run failed on a temporary Git remote test because Windows MSYS denied named-object access. Only the successful local rerun of the same command counted.
+- `node tests/annual_layout_browser.test.js` passed outside the sandbox in Edge at desktop and 390 px widths. It covered separate rounded subscription and asset cards and gaps, a ¥18,120.00 baseline total, tighter metric spacing, removal of the common header, and exactly `name / amount / currency` controls for all three asset types. Both widths placed the item on the first row and the narrower amount control to the left of currency, with no horizontal overflow. The sandbox Edge probe hung without output and was stopped.
+- GPT-6.1 Terra Max completed five visual checks in the preceding round using isolated fixed fixtures. Computer Use then checked the reduced fields in the isolated side-panel preview. The demand and time deposit cards showed item, amount, and currency, with the amount in the shorter left column. The preview ran in a temporary copy and left real `data/` unread and untouched. This visual check used fixed rates.
+- `git diff --check` passed. Per-file SHA-256 values for `data/**/*.json` were identical before and after automation. Existing uncommitted user data changes were preserved, and validation did not create, format, revert, or stage real data files.
+
+macOS and Safari hardware checks were not run. Fixed exchange rate fixtures do not establish live Yahoo behavior.
+
+## 2026-11-06 Default Subscription Sort, Regional Totals, Month Range, and Single-Backup Retention
+
+A GPT-6 Astra Max subagent used read-only reproductions to identify four causes. The fixed budget display always prioritized `Mainland`. The month range incorrectly reused the set of months with valid results. The default subscription editor filtered without sorting and did not rerender after currency changes. The backup implementation lacked a commit point safe for deleting old snapshots. The main agent fixed each issue in its owning module and preserved the existing formulas and single source of regional totals. The display copy of default subscriptions uses stable CNY, HKD, USD ordering. The range selector includes all saved months and the chart uses only valid current results. The custom range list has a fixed height, vertical scrolling, and keyboard controls. The two explanations the user identified were removed from the dialog.
+
+Stable backup retention now keeps the latest complete v2 snapshot. Normal publication follows a shared lock order for state, defaults, and backups. Cleanup of other recognized snapshots waits for the new snapshot to pass manifest, digest, and full-restore input validation. Unknown, corrupt, and symlink entries and failed deletions are retained, and the endpoint returns `cleanupPending`. Migration and restore defer cleanup until commit. An incomplete state after clearing cannot replace the pre-clear restore point with a defaults-only snapshot.
+
+Verification results
+
+- `.venv/Scripts/python.exe tests/run_checks.py --browser` passed outside the sandbox with 145 Python regressions, `node --check` for 24 production frontend scripts, all Node regressions, and real Edge checks without horizontal overflow at desktop and 390 px widths. Targeted checks covered the regional switch from USD `31.90 -> 19.90`, currency-based default subscription regrouping and focus restoration, all range options from 2026-03 to 2026-11, stale and pending markers, keyboard navigation of the scrollable list, backup publication and cleanup failures, unknown directories, empty state, restore and migration commits, and concurrent publication ordering.
+- A GPT-6.1 Terra Max subagent used Computer Use in a 1528 × 651 isolated Edge preview. Both requested explanations were removed. The default subscriptions sorted by CNY, HKD, USD and immediately regrouped after a currency change while retaining focus. Data Management showed one latest complete backup, the single-snapshot retention notice, and no pending cleanup warning. The Mainland China fixed total was USD 31.90. The Edge control session timed out while switching regions. The targeted regressions and layout gate were the available evidence for the Overseas USD 19.90 figure and month list, respectively.
+- Read-only v2 validation of real data before the operation covered nine months from 2026-03 to 2026-11. After explicit authorization, snapshot `2026-11-06_19-32-41.135_UTC+0800_run-9a6614cb` was published under reason `user-final-data-backup-2026-11-06` with 11 JSON files. Its manifest and all payloads passed a second read and verification. The 20 previously recognized backups were then deleted, leaving this v2 snapshot and `cleanupPending=false`. The authoritative data token before and after was `5bf83ba554e0df10bf51b4d93ece5c97a25f5812a496eef4c65e8ee90070ee85`, confirming that replacing the backups left user state intact.
+- `git diff --check` passed. Existing user and app changes in real `data/**/*.json` stayed unstaged. Implementation and automated checks did not format, revert, or overwrite them with test data.
+
+The old backup directories were permanently removed at the user's request. The latest complete restore point was published and verified before deletion and is the sole remaining snapshot. macOS and Safari hardware acceptance remains unverified. The automation and visual checks used Windows Edge.
+
+## 2026-11-06 Live Yahoo Downloads and Port Release on Page Close
+
+A GPT-6 Astra Max subagent used a read-only audit and reproductions to confirm two separate causes. The startup Yahoo probe called `get_historical_rates` without the required `as_of` keyword, so it failed before reaching Yahoo. On Windows, Python UTF-8 mode and a virtual environment path with Chinese characters could also cause curl_cffi to return libcurl error 77 on a Unicode CA path. Separately, if an ordinary PUT saved a new revision before its response reached the browser, the final keepalive packet replayed identical content at the old revision. The backend treated the replay as a conflict, removed the last tab, and left the server and port open without checking again. This race was platform-independent and more visible on close in Safari.
+
+The implementation passes `as_of` explicitly, sets request timeouts for both Yahoo download paths, and retains the TLS, rate-limit, or empty-data failures from download and history in the final error. When Windows Python UTF-8 mode differs from the system ANSI encoding and the CA path contains non-ASCII characters, the same CA bytes are atomically published to an ASCII system temporary path. The app configures that copy before importing yfinance or curl_cffi and leaves TLS verification enabled. A stale revision for a month or global entity succeeds idempotently only when the normalized business contents exactly match disk. Different content still conflicts. A failed final packet from the last tab gets one short delayed retry, which a new registration cancels. A real conflict, omitted payload, or failed backup keeps the server running.
+
+Verification results
+
+- `.venv/Scripts/python.exe tests/run_checks.py --browser` passed outside the sandbox with zero skips, including 140 Python regressions, `node --check` on 24 production frontend scripts, and all 90 Node and Edge cases in 16 groups. Coverage included stale month and global revisions with identical content, conflicts for different content, combined final-packet saves, successful shutdown retry, real conflicts, cancellation on new registration, identical CA bytes, ASCII paths, detection of UTF-8 versus ANSI, and errors from both Yahoo download paths. The first sandbox run failed only on the local test Git remote because Windows MSYS denied named-object access. The same command passed outside the sandbox.
+- In a read-only live probe, the repaired `api_network_check()` returned `ok=true` in about 1.2 seconds, and the underlying provider fetched valid HKD and USD series. After reproducing the original error 77 with `python -X utf8`, the patched run reported `ca_ascii=true` and fetched six valid observations for each of HKD and USD. Live checks bypassed the disk cache and did not write to `data/rates/` or user state.
+- `git diff --check` passed. Existing changes in `data/global.json` and `data/months/2026-04.json` stayed unstaged. No `data/**/*.json` file was created, modified, formatted, or reverted in this round.
+
+Closing windows on macOS or Safari hardware was outside the acceptance run. The tests covered the platform-independent race on Windows and in targeted regressions. A genuine content conflict in the final payload, a keepalive size limit, or an exit backup failure still leaves the server running to protect data. The live Yahoo check confirmed connectivity and a valid series at the time of testing. Market accuracy was outside its scope.
+
+## 2026-11-05 Full Replacement with v2 Monthly Entities
+
+After the user confirmed full replacement, runtime authoritative state moved to `data/months/YYYY-MM.json` and `data/global.json`. A month stores the source defaults revision, itinerary, options, daily and travel standards, subscriptions, result, and increasing revision. The server derives the fixed budget deterministically from the monthly subscription snapshot, as specified by the authoritative project contract. The standards snapshot has no separate editable fixed amounts. The old `GET/PUT /api/state` and `POST /api/calculate` routes, producers and consumers for five month maps, v1 merged-file write pipeline with CAS and sequence handling, and its legacy regressions were removed. The one-time migration parser remains the v1 entry point.
+
+Reads never create a month. The user-confirmed `ensure` is the only creation path and requires the defaults revision. Future months are rejected. Whole-month PUT, DELETE, and calculate use revision CAS. Saving defaults neither reads nor writes existing months. Changes to inputs mark older results stale. Other months remain available when an individual month is corrupt. A conflict in any final close-time packet blocks automatic shutdown. The frontend maintains `monthsByKey` and a separate global baseline, applies field-level three-way merge to same-month conflicts, and keeps different months independent. The first edit in an absent month must still be confirmed.
+
+Migration strictly validates v1 and defaults, creates an append-only backup, stages and rereads all months, and publishes `global.json` last as the completion marker. The original v1 bytes and per-month source and output report go to `data/legacy/`. An interrupted migration can resume deterministically, and repeated startup is idempotent. Data Management added explicit restore. Publication requires a matching manifest and SHA-256 and the current raw-byte token. Valid current state is backed up beforehand. Corrupt current JSON is archived as raw bytes in `data/legacy/recovery-*`. Restore failures roll back the old authoritative files. Successful restores mark historical results for recalculation and leave the historical backups intact under the policy in use at the time.
+
+Verification results
+
+- `.venv/Scripts/python.exe tests/run_checks.py --browser` passed in an isolated `.scratch/` copy outside the sandbox. Python entry points, `core/`, and `application/` compiled. All 131 Python regressions, `node --check` for 24 production frontend scripts, and 90 Node and Edge cases across 16 groups passed.
+- Real Edge checked the Budget page at 1280 px and 390 px widths with no horizontal overflow. v2 regressions covered read-only month access without creation, rejection of future months, first-edit confirmation, month isolation, whole-entity CAS, three-way merge of non-overlapping fields, preservation of local drafts on same-field conflicts, calculation races, stale results, defaults revision isolation, corruption isolation, and retention of the server on close-time conflicts.
+- Migration and restore regressions covered rejection of unknown or invalid v1 versions and unknown top-level fields, document-by-document provenance checks with coexisting v1 and v2, archiving original BOM and LF or CRLF bytes, existing archive conflicts, publishing from staging, resuming interrupted runs before and after pending evidence and after archiving but before reporting, reconstructing a v1 snapshot on an old run without pending evidence, startup idempotency, the post-migration v2 checkpoint, manifest, bytes, and SHA-256 verification, current raw-byte token conflicts, archiving corrupt current state during recovery, and byte-for-byte rollback of months and global state when publication of `global.json` failed. Listing backup directories read manifest and file metadata only. The restore UI identified recoverable v2 candidates, v1 manual rollback evidence, and corrupt manifests separately.
+- After explicit user authorization, the production migration ran in place after verifying that port 8123 was free and recording pre-migration hashes. The pre-migration SHA-256 of `app-state.json` was `83FFA6A9FC9CE1EB3CED91FA2F0DFCEA7F8F22FD7A6EAAD445ECB7F746B269BE`, which matched the archived bytes. `defaults.json` was `AFAA67D31FD94C5B89CA6EFF6E4AFB121F54490D534E1CBF5D8B72E281EA1ECE` before and after. The nine months from 2026-03 through 2026-11 and `global.json` passed v2 validation at revision 1. The selected month was 2026-04, and the existing subscription checked for migration appeared in all nine months. The report showed `unmigrated=[]`, `runtimeLegacyRead=false`, and `dualWrite=false`. Running migration again returned `v2-ready`.
+- The pre-migration v1 snapshot was `2026-11-05_21-58-57.214_UTC+0800_run-bd00cd3f`. The v2 checkpoint added after migration was `2026-11-05_22-12-51.996_UTC+0800_run-097ce8c3` and contained nine months. Authoritative data hashes stayed identical when the checkpoint was created. A read-only Uvicorn startup served health, months, global, meta, backups, and every individual month GET successfully, with zero corrupt months. Stopping the service released the port.
+- At the user's request, a GPT-6.1 Terra Max subagent independently reproduced divergent v1 and v2, BOM and line-ending handling, unknown versions, all pending interruption points, old migrations without pending evidence, non-string manifest paths, and same-length payload tampering. After the resulting fixes, 35 targeted Python checks, three backup UI checks, and two frontend architecture checks passed again. The final review found no further P1 or P2 issues. The real migration report predated the patch and has no link to the later v2 checkpoint. Its separate manifest reason and ID identify it. The protected historical report remains as originally written.
+- macOS and Safari hardware, live Yahoo market data accuracy, and permissions on a real remote repository were outside verification. Fixed fixtures and Windows Edge covered the isolated cases. `git diff --check` passed.
+
+## 2026-11-05 First Phase of Audit Remediation
+
+This phase addressed high-risk fixes independent of the v2 storage decision and left real `data/**/*.json` intact. `DEVELOPMENT_PLAN.md` defines the proposed replacement of five parallel v1 maps with `data/months/YYYY-MM.json`, producers and consumers, one-time migration, rollback, and acceptance checks. This entry records the first phase before the storage decision. Full replacement was selected later as described above, with a single write path.
+
+Verified fixes included blank month initialization without implicit creation, no resurrection of a deleted or cleared current month after normal save, no promotion of a temporary monthly location or currency to defaults, no propagation of a subscription removed from the default catalog, and a stale result when inputs changed during calculation. The month selector stays outside content CAS. Conflicting state and defaults saves refresh the baseline revision and retain local edits. Changes made in localStorage during a server outage are resynced after user confirmation. A single failure leaves the save queue usable. A payload exceeding the browser keepalive limit sends a lightweight unregister and leaves the server running. The background tab lease was extended to five minutes, and ordinary refresh retains a two-second grace period.
+
+Core and application boundary checks verified authoritative JSON writes through unique temporary files, complete writes with short-write retries, file and directory synchronization, and atomic replacement. A failed replace preserves the old file. Backups check each JSON object before publication. Monthly rates no longer extrapolate beyond observation boundaries. Duplicate itinerary dates can still be calculated. The application layer passes every clock-based `as_of` explicitly. Legacy disk caches also receive day-by-day validation, and a failed forced refresh preserves the last valid cache. Fixed budget currencies with zero amounts do not fetch rates, internal `rates_dict` stays out of responses, and unknown extra budget currencies are rejected. Startup checks the port first, dependencies have compatibility ceilings, and installation avoids unconditional upgrades.
+
+Verification results
+
+- `.venv/Scripts/python.exe tests/run_checks.py` passed in an isolated copy outside the sandbox. Python compilation, 110 Python regressions, syntax checks on 24 production frontend scripts, and 94 cases across 14 Node groups passed. The only initial sandbox failure was a local test Git push denied by Windows MSYS named-object permissions. The full rerun outside the sandbox passed.
+- The standalone Edge probe `node tests/annual_layout_browser.test.js` passed, covering desktop and 390 px layouts, section order, local scrolling, and absence of horizontal overflow.
+- New minimal reproductions covered atomic replacement failure, short writes, corrupt backups, occupied ports, background tab leases, oversized close payloads, invalid month keys, keeping result-derived options off disk, stale selectors, preservation of corrupt defaults, interior holes in cached rates, calculation races, resurrection after deletion, stale inherited subscriptions, concurrent retries, and local outage recovery. `git diff --check` passed.
+
+## 2026-11-05 Spendee-Inspired Light Theme
+
+This round changed the visual styling while preserving functional sections, DOM order, desktop grids, mobile breakpoints, and budget calculations. Public Spendee pages and the web sign-in page supplied visual references for a light blue-gray background, blue-gray text, subtle shadows on white cards, green accents, and varied data colors. The current signed-in app was unavailable for public verification. The reference scope excluded older help screenshots, Spendee logos, device illustrations, marketing layouts, and mobile carousels. The design used the public style cues with this app's own layout and assets.
+
+`web/css/style.css` switched to light design tokens across navigation, the contextual bar, cards, forms, calendar, result summary, asset metrics, dialogs, notices, and loading overlays. Bright green `#00c48c` is decorative. Primary controls with white text or small status text use dark green `#00805f`. Location background colors were darkened to keep white text legible in selected chips and calendar cells. In `web/analysis/index.js`, the legend, line, tooltip, axes, and grid changed from hardcoded dark colors to the light palette. Styles and scripts use cache version `20261105-spendee-light`. The README's interface description was updated.
+
+Verification results
+
+- `.venv/Scripts/python.exe tests/run_checks.py` passed from a temporary copy without real `data/`, including Python compilation, 95 Python regressions, syntax checks on 24 production frontend scripts, and 84 cases across 14 Node groups. The sandbox initially denied the temporary Git remote test via Windows MSYS named-object permissions. The full run outside the sandbox passed.
+- The standalone Edge probe `node tests/annual_layout_browser.test.js` passed outside the sandbox. It asserted the new page background, body text, white navigation and cards, and dark green primary buttons. It also covered 1280 × 900 and 390 × 844 layouts, section order, scrolling within tables, sticky navigation, and absence of horizontal overflow across pages. The sandbox probe timed out.
+- Codex's in-app browser captured and reviewed desktop, 390 × 844, Dashboard, and dialog screenshots from an isolated local static server without a real backend. HTTP 404 in screenshots was expected for that API-free preview. The screenshots verified visual layout only.
+- Automation and visual preview left real `data/**/*.json` intact and made no live Yahoo calls. `git diff --check` passed.
+
+## 2026-11-04 Permanent Subscription Retirement, Default Amounts, and Defaults Dialog Cleanup
+
+Monthly subscription snapshots gained the optional `retiredIds` tombstone. When the user confirms turning off default inclusion, the retirement month and earlier months preserve the item, amount, and monthly inclusion setting. Existing later months remove the item and accumulate the tombstone. New months carry it forward, so the same ID cannot return even if the default catalog still contains it. A missing legacy field reads as an empty array. Invalid or duplicate IDs and IDs overlapping active items are rejected at the application boundary. Catalog items still included by default use their catalog amounts in every newly created month. A monthly override stays in that month.
+
+The defaults dialog shows only default-enabled and non-retired items. The explanation about daily fixed budgets per location or currency and the travel formula explanation were removed. The add residence location button moved beside the daily and travel budget standards heading. The dialog copy clarifies the difference between default amounts and monthly overrides.
+
+Verification results
+
+- Python and module compilation completed in the isolated copy. Of 95 Python regressions, 94 passed. The remaining local test Git push was denied by Windows sandbox MSYS named-object permissions. It did not access a real remote or user data. All Python subscription and defaults regressions passed.
+- `node --check` passed for 24 production frontend scripts. Excluding the standalone browser script, all 84 cases across 14 Node groups passed. New regressions covered preserving the retirement month and earlier months, removing items from existing later months, keeping retired IDs out of new months, restoring catalog amounts by month, catalog filtering, and the three heading-area changes.
+- An isolated synthetic-data preview was opened in the in-app browser. The add residence location button shared the heading row, both explanations were removed, and default subscription cards remained editable with the updated description. The standalone Edge layout script did not return a result in that environment, and only that test process was stopped.
+- Automation and preview did not read or write real user JSON. Before and after, `data/app-state.json` had SHA-256 `371A9803CD2A9E821F5225FA61F14C54BC6BB3F6CE2FA55C62CFA76196207AF7` and `data/defaults.json` had `98E34A9C5C5B00C9B3AA25E29B8808D52FB88D2D05E3FFDF84F63F6F9755F583`. `git diff --check` passed.
+
+## 2026-11-04 Rate Simplification, Subscription Regions, and Upload Confirmation
+
+Monthly calculations send actual budget currencies to the rates layer and no longer append or derive a substitute CNY display series. Core continues to supply the CNY identity rate of 1. The standalone monthly rate route, chart series in calculation responses, frontend state, page section, module assembly, and chart implementation were removed. Dashboard retained Annual Overview and Assets. The Yahoo startup probe received a separate wall-clock limit. A timeout or data source error reports the status of that Yahoo request without diagnosing the local network or VPN. A later entry above records that the outer caller cannot forcibly cancel internal fallback work.
+
+Monthly subscription snapshots and the default catalog gained `appliesTo: {Mainland, Overseas}`. A missing field in older data reads as both regions. New cards select both by default, and users must keep at least one selected. The subscription module filters cards by the active region and calculates separate fixed CNY, HKD, and USD totals for Mainland China and Overseas. A single-region card appears and counts only there. Both monthly and default subscription cards use a dropdown with two region checkboxes.
+
+User data upload now requires explicit authorization. Startup, shutdown, ordinary saves, and routine code commits never trigger user JSON uploads. The page sends `{user_confirmed: true}` only after a click and confirmation. Both the request model and repository use case reject calls without confirmation. Project rules also exclude `data/**/*.json` from ordinary commits and pushes.
+
+Verification results
+
+- The isolated copy completed Python compilation and 94 regressions. Of those, 93 passed. The local test Git push stayed incomplete because the Windows sandbox denied MSYS named-object access, and an outside-sandbox rerun was denied under the then-current default prohibition on user-data upload. The explicit-upload-confirmation unit test passed separately. No real remote was pushed.
+- `node --check` passed for 24 production frontend scripts. All 83 non-browser cases across 14 Node groups passed. They covered region filtering and independent totals, legacy fields, default cards, retaining at least one region, adding subscriptions in three currencies, both regions checked, removal of the monthly rate module, upload confirmation, neutral network messages, module assembly, and async races.
+- A real Edge probe with fixed local API fixtures passed one layout regression. At 1280 px, the three currency columns appeared side by side, region menu text was fully visible, and Dashboard had two sections. At 390 px, Budget pages had no page-level horizontal overflow.
+- Route enumeration confirmed removal of the standalone monthly rate endpoint. A static repository scan found none of the removed rate tickers, currency codes, or frontend module references in production code, fixtures, or current docs. `git diff --check` passed.
+- Automation made no live Yahoo calls and wrote no real `data/**/*.json`. An external program updated `data/app-state.json` at 2026-11-04 04:58:41 UTC during the work, and that user change was preserved. At the end of verification the SHA-256 was stable at `92CED5CE68049C4ECE324B68427D99615FCEAA7FF2E31988A574B644637329E0`. `data/defaults.json` remained stable at `C81B61F229DC275DC5ACCD2396E3CC30E18299C046BBBB393ECE1A8321CBEF7B`.
+
+macOS and Safari hardware and market accuracy of live Yahoo responses were outside this round. The fixtures and browser checks ran on Windows Edge.
+
+## 2026-11-02 Three-Currency Asset Baseline
+
+The asset baseline moved from one CNY amount to nonnegative CNY, HKD, and USD amounts, with at least one positive value. Assets and baseline amounts use the same trailing 365-day actual trading-day `Close` averages. After converting each amount to CNY, the app calculates `current asset total ÷ converted baseline`. The application state boundary reads the old scalar `calculationBase` as CNY and normalizes it to a three-currency object. The next frontend edit writes the new structure alone. If a rate needed by the baseline is missing, the asset total can still be complete independently, and the relative baseline is marked as pending exchange rates.
+
+The three baseline inputs sit side by side on the left. The read-only HKD and USD cards are narrower. Shared observation counts, date ranges, and failure messages remain below the cards.
+
+The final run of `.venv/Scripts/python.exe tests/run_checks.py --browser` exited with code 0.
+
+- All 89 Python tests passed. New cases covered scalar normalization, validation of the three-currency object, and rejection of all-zero amounts and unknown currencies.
+- `node --check` passed for 25 production frontend scripts. All 79 Node and browser cases in 14 groups passed, covering conversion of all three currencies, save scope, missing baseline rates, and scalar compatibility.
+- The real Edge probe passed. The three baseline inputs appeared in one row on desktop, the two read-only rate cards were each at most 130 px wide, and there was no page-level horizontal overflow at 390 × 844. `git diff --check` passed.
+- All automation used isolated `.scratch` data. Existing uncommitted changes in `data/app-state.json` were not read, formatted, or staged.
+
+## 2026-11-02 Sticky Top Navigation, Calendar Proportions, and Trailing One-Year Asset Rates
+
+Page feedback preserved the Liquid Glass look and made global navigation `position: sticky`. Only the global bar stays at the top during scrolling. The budget filters still scroll with the content. The two specified explanations below the Subscriptions and Itinerary headings were removed. The calendar dropped the preceding fixed-height compression and restored its `aspect-ratio: 1.2`, 4 px gaps, and original input area sizes. Later feedback changed the current-month subscription label to default inclusion and reserved its full width. It also removed the specified defaults explanation and reorganized Dashboard into three sections at the time. The standalone monthly rates section was removed in a later version.
+
+Four individual asset metric cards became two content-sized cards. One shows the total and its ratio to the baseline. The other shows the cash and investment asset ratios and the new deposit ratio. Future metric space is to the right of the cards. The currency breakdown uses one stacked bar in CNY, HKD, USD order, updating with asset edits. HKD and USD conversion moved from old manual values to `GET /api/asset-rates`, which fetches actual trading-day `Close` for the last 365 calendar days as of the current date and takes the arithmetic mean by currency. CNY stays at 1. When a foreign rate fails, the affected currency's assets are excluded from the known total and the result is marked as pending exchange rates. Legacy `rates` stays in saved state for compatibility. This round performed no user data migration or deletion.
+
+The final run of `.venv/Scripts/python.exe tests/run_checks.py --browser` exited with code 0.
+
+- All 88 Python tests passed, including new coverage for both ends of the 365-day window, the asset rates endpoint, actual trading-day `Close` averages, and exclusion of old manually entered rates.
+- `node --check` passed for 25 production frontend scripts. All 78 Node and browser cases across 14 groups passed. Asset regressions covered automatic rates, partial failures, deposit ratio, combined metric cards, the single CNY, HKD, USD stacked bar, and independent asset persistence.
+- The real Edge probe passed. After scrolling, global navigation retained a 12 px top offset and calendar cells had a width-to-height ratio of 1.2. On desktop the two combined cards sat side by side with over 120 px of space to the right of the second card. HKD and USD read-only averages appeared correctly, currency stacking stayed in CNY, HKD, USD order, and demand deposits, time deposits, and investments retained their three-column layout. At 390 × 844, no page had page-level horizontal overflow.
+- `git diff --check` passed. Automation used fixed rates and isolated `.scratch` data. It neither relied on live Yahoo results as evidence nor created, modified, formatted, deleted, or reverted real `data/**/*.json`.
+
+macOS and Safari hardware and the market accuracy of Yahoo Finance values on the date of testing remained unverified. The browser checks used Edge with fixed fixtures.
+
+## 2026-11-02 Subscription Fixed Budget Migration, Save Fix, and Compact Layout
+
+Subscriptions became the only source of monthly fixed budget amounts. Monthly plans use the entered amount and annual plans use one twelfth of it. CNY, HKD, and USD totals supply read-only fixed standards for both Mainland China and Overseas. Monthly overrides no longer save or restore manual `fixed` and `extra`. When the first ordinary write finds legacy fields, the app must create an immutable `pre-subscription-fixed-migration` snapshot first. If backup fails, the write is rejected. Historical subscription snapshots, daily and travel standards, itineraries, and results are retained. Results from the old budget model are marked stale and excluded from month comparison.
+
+Subscription name and amount changes update memory and enter the sole save queue on the `input` event. Previously they waited for `change` when focus left the field. Editing does not recreate the input nodes. The main subscription page places compact cards in three currency columns. Dropdown options explicitly use dark text on white. The defaults dialog removed manual fixed and legacy extra budget controls, keeping daily and travel budgets and the default subscription catalog. Calendar cells were compressed to a fixed 28 px. The application passes only actual budget currencies to the core formula. Extra display rates and response fields retained at the time were removed in a later version. The CNY calculation rate remains 1.
+
+The final command `.venv/Scripts/python.exe tests/run_checks.py --browser` ran in a temporary `.scratch` copy without real `data/` and exited with code 0. After the last calendar compression, `node tests/annual_layout_browser.test.js` also reran and exited with code 0.
+
+- All 86 Python tests passed. They covered legacy fixed and extra field isolation, pre-migration backup, blocking writes after backup failure, currency input boundaries, subscription and asset state, monthly and annual calculations, concurrent persistence, Git upload, and architecture checks.
+- `node --check` passed for 25 production frontend scripts. All 78 Node and browser cases across 14 groups passed. New coverage checked division of annual bills by 12, save before blur, monthly isolation, read-only fixed totals, stable default subscription inputs, stale legacy results, and both result detail cards.
+- The real Edge probe passed. At 1280 × 900, CNY, HKD, and USD appeared side by side and fixed budgets had no editable inputs. At 1191 × 668, the calendar card was at most 330 px high and date cells at most 30 px. At 390 × 844, Budget pages had no page-level horizontal overflow and dropdown text and backgrounds remained distinguishable.
+- Automation used fixed rates, a temporary Git remote, and an isolated data copy. Real `data/**/*.json` was not created, modified, formatted, deleted, or reverted. Existing uncommitted changes in `data/app-state.json` were retained. The production pipeline migrates only on a later normal user save, after making a backup.
+
+macOS and Safari hardware, live Yahoo market accuracy, and permissions on a real remote repository were outside this round. Checks used fixed rates and Windows Edge.
+
+## 2026-11-01 Subscription Management, Assets, and Shutdown Backups
+
+Subscriptions moved into a separate section before Budget Standards. At the time, the monthly page controlled inclusion in the current month, and default inclusion was edited in the subscription section of the defaults dialog, alongside a separate budget amount standards section. Each month retained its own snapshot. Editing the current month left earlier months intact, and new months started from the saved default catalog. Monthly and annual payments counted only in explicitly selected months. The implementation at that date counted the entire annual payment before the later monthly-equivalent change. Assets used three peer cards for demand deposits, time deposits, and investments, and retained editable baseline, manual HKD and USD reference rates, and asset entries. Missing foreign reference rates were flagged as incomplete and blocked complete ratios.
+
+The new `application/backups/` module became the sole backup owner. Before normal server exit or automatic shutdown from the last tab, it copied `data/app-state.json` and `data/defaults.json` byte for byte into a new append-only snapshot. The directory format was `YYYY-MM-DD_HH-MM-SS.mmm_UTC+0800_run-xxxxxxxx` and the manifest recorded time, reason, sizes, and SHA-256. The policy at the time kept existing snapshots without overwrites, edits, or cleanup. Exchange rate caches were excluded, and budget calculations and HTTP endpoints did not scan snapshots. Failure to back up kept the server running after closing the last tab.
+
+The final command `.venv/Scripts/python.exe tests/run_checks.py --browser` ran in a temporary `.scratch` copy without real `data/` and exited with code 0.
+
+- All 83 Python tests passed. Coverage included snapshot naming, manifest hashes, append-only publication, exclusion of cached rates, blocking shutdown after backup failure, strict subscription and asset state validation, legacy compatibility, monthly and annual calculations, defaults, upload, and multi-tab concurrency.
+- `node --check` passed for 25 production frontend scripts. All 77 cases across 14 Node groups passed. New coverage tested the separate Subscriptions page, initial migration of old default flags into an unsaved catalog draft, absence of the default checkbox from the monthly page at the time, currency totals, counting the full annual payment, month isolation, asset conversion, missing rates, and independent asset save scope.
+- The real Edge layout probe passed. At 1280 × 900, the annual two-column layout was preserved. At 390 × 844, Budget Standards, Itinerary, Results, and Assets had no page-level horizontal overflow. The three asset cards sat in one row on desktop, and subscription and asset rows stacked below the responsive breakpoint.
+- Python and frontend architecture checks passed. The new `web/subscriptions/` and `web/assets/` modules were present in manifests, static loading, explicit dependencies, the state contract, README, and project module ownership. Budget formulas remained in `core/budget/`. At that stage, the frontend passed subscription totals as explicit extra standards and core calculations did not read UI state.
+- Automation used fixed rates, a temporary Git remote, and copies without real data. `git diff -- data` was empty. A read-only check confirmed that real state still covered 2026-03 through 2026-10. The side-panel preview used for feedback came from isolated `.scratch/annotation-preview-01a1977d` data. Its months came from that fixture, and it did not read or write real `data/**/*.json`.
+
+macOS and Safari hardware, live Yahoo market accuracy, and permissions on a real remote repository were outside this round. Because users supplied the HKD and USD reference rates manually at the time, verification covered conversion and incomplete-state handling. It did not establish an actual market valuation.
+
+## 2026-11-01 Dark Liquid Glass Theme, Startup Refresh, and Statistics Sections
+
+Browser feedback moved month navigation into a floating global bar. Residence region, travel toggle, Budget tabs, and update controls moved into a three-part contextual bar. The Budget page adopted a dark style, removed the standards confirmation gate, and dropped two explanatory paragraphs. The statistics panel added Annual Overview and Monthly Rates at the time. Monthly Rates was removed later. Month comparison moved detail into line-chart tooltips. Annual inputs became CNY, HKD, and USD. At startup the app fetched annual rates and updated the annual budget. It also recalculated the monthly budget for the current selection if an itinerary existed. Both manual update buttons remained, and automatic refresh kept the current tab selected.
+
+The final command `.venv/Scripts/python.exe tests/run_checks.py --browser` ran in a temporary `.scratch` copy without real `data/` and exited with code 0.
+
+- All 73 Python tests passed, including the former display rate derivation, first-day fallback to prior-month averages, application calculation responses, three annual currencies, state compatibility, and upload of budget and itinerary data and defaults only to a temporary Git remote.
+- `node --check` passed on 23 production frontend scripts. All 70 cases across 13 Node groups passed, covering startup refresh, removal of the standards confirmation, the first chart on the former Monthly Rates page, hover detail, blank-month confirmation, currency order, assembly, and persistence.
+- The real Edge layout probe passed. At 1280 × 900, the global bar had blur and floating margins, month controls were inside it, and Budget filters, tabs, and actions occupied separate columns. Statistics tabs were centered in the contextual bar, and the annual table contained three currencies. At 390 × 844, annual cards stacked and Budget tabs had no page-level horizontal overflow. Wide tables scrolled within their containers.
+- A further Codex browser visual check used a local mock service without real user data. Budget used a dark background and the restore controls appeared to the right of the monthly heading. The statistics rates page showed its two centered tabs. The first chart and first statistic had the then-current CNY display rate, with no CNY toggle. That rates page was removed later.
+- Python and frontend architecture checks passed. `web/shell/` owned automatic refresh, `core/budget/` kept the formulas, and `core/rates/` owned the display-rate derivation at the time. Frontend consumed application HTTP responses. The display-rate derivation was removed later.
+- Automation used fixed rates and a temporary Git remote. It made no calls to live Yahoo, real remotes, or real data write endpoints. The initial uncommitted states of `data/app-state.json`, `data/defaults.json`, and `data/rates/2026-10.json` were preserved. Real `data/**/*.json` files were not created, edited, formatted, deleted, or reverted.
+
+An empty month without itinerary stays uncreated and uncalculated until the add-month confirmation. macOS and Safari hardware, live Yahoo availability that day, and permissions for a real Git remote were outside the scope of these fixture, Windows Edge, and isolated visual checks.
+
+## 2026-11-01 First-Day Rate Fallback, Statistics Panel, and Spendee-Inspired Styling
+
+This round added the previous calendar month's average exchange rates as a fallback if data was unavailable on the first day of the current month, a consistent currency order, blank-month confirmation, top-level navigation for Budget and Statistics, automatic monthly rate fetching during calculation, an upload scope for budget and itinerary data, and a Spendee-inspired visual refresh. Saved Spendee pages, course planner navigation, and the existing three-layer project were read-only references. Production calls continued from `web → application → core`.
+
+The final command `.venv/Scripts/python.exe tests/run_checks.py --browser` created a temporary project under `.scratch/` without real `data/`. The temporary Git remote, fixed rates, and independent Edge profile used that isolated environment and were cleaned up automatically. The command returned code 0.
+
+- All 73 Python tests passed. They covered the first-day fallback, rejection on other days, failure retrieving the previous month, the January year boundary, source metadata in the HTTP calculation response, currency order, and temporary Git upload of `app-state.json` and `defaults.json` while preserving local cache edits.
+- Syntax checks passed for 23 first-party JavaScript files. All 67 cases in 12 Node groups passed, covering blank-month confirmation and cancellation, no standalone monthly rate request from Statistics, top navigation assembly, currency order, async month changes, state, default standards, annual budgets, and result compatibility.
+- The real Edge probe passed. The annual budget and month comparison were side by side at 1280 × 900 and stacked at 390 × 844. The page had no horizontal overflow and wide tables scrolled in their containers. The first probe found that the rates section pushed the annual amount inputs below the initial viewport. A retest passed after reordering Statistics. An independent Terra Max browser check then found that automatic minimum widths on Itinerary stretched a 390 px page to 435 px. The responsive itinerary columns and seven calendar columns were made shrinkable. The probe expanded to Budget Standards, Itinerary, and Results, and both `clientWidth` and page `scrollWidth` stayed at 390 px.
+- Python and frontend architecture checks passed. The new `web/navigation/` module appeared in the manifest, static scripts, and explicit dependency assembly. The monthly module no longer depended back on the shell.
+- Automation made no calls to live Yahoo Finance, a real Git remote, or real data write endpoints. The initial uncommitted changes to `data/app-state.json`, `data/defaults.json`, and `data/rates/2026-10.json` remained. These files were not created, changed, deleted, formatted, or reverted in this round.
+
+macOS and Safari hardware, actual Yahoo responses on the first day of a month, and permissions on a real remote repository were outside these fixed-rate, local Git, and Windows Edge checks.
+
+## 2026-10-15 Three-Layer Module Refactor
+
+Production code moved into `core/`, `application/`, and `web/` while keeping the original startup command, HTTP interfaces, and user JSON structure. The course planner was a read-only architectural reference. `AGENTS.md` records module ownership and dependency rules, and `README.md` records installation, usage, and structure.
+
+`.venv/Scripts/python.exe tests/run_checks.py --browser` copied source to a temporary `.scratch/` project without real `data/`. Test-created files and the temporary Git remote stayed within that copy. The final run exited with code 0 and cleaned up the temporary copy.
+
+- Python 3.12 compiled the entry points and every module under `core/` and `application/`.
+- All 67 Python tests passed. Existing coverage included calculations, annual Close, state conflicts and ordering, atomic defaults, deletion, uploads, and tab leases. New regressions covered architecture, the HTTP call chain, static resources, and compatibility entry points.
+- Syntax checks passed for 22 first-party JavaScript files. All 64 cases across 10 Node groups passed, with zero failures or skips. They covered the single save pipeline, standards editing, async races, independent annual state, results, module assembly, and architecture boundaries.
+- The real Edge layout check passed for two columns at 1280 px, one column at 390 px, and scrolling inside tables. It used a separate temporary browser profile and fixed API responses without connecting to real budgets or live rates.
+- The real ASGI app served HTML and all static scripts. Monthly and annual integration tests exercised request models, application modules, a fixed-rate provider, and core calculations. State and defaults writes used temporary data alone.
+- Compatibility entry points continued to accept lists, DataFrames, and one-shot iterators for itinerary input. Invalid months were rejected even with explicit rates. Core budget functions required explicit standards and rates, leaving defaults I/O and downloading to the application layer.
+- Python architecture checks covered module directories, public entry points, reverse dependencies, implementation imports from other modules, static cycles, and I/O boundaries for pure calculations. Frontend architecture checks covered module manifests, script order, dependency declarations, and explicit factory injection.
+- `git diff --check` passed. `data/app-state.json` and `data/rates/2026-10.json` already had uncommitted changes. The SHA-256 of all 10 real JSON files was identical at the start and end.
+
+An earlier browser fixture omitted annual observation counts and the existing rules marked old results stale. The failure also occurred before the refactor. The fixture was updated with the observation counts matching the rates. Production invalidation rules stayed the same.
+
+macOS and Safari hardware, live Yahoo availability, and real in-app upload were outside the tested scope. The browser, rates, and Git checks used Windows Edge, fixed data, and a temporary remote.
+
+## 2026-09-28 Historical Validation
+
+### Scope
+
+This round covered the new annual budget, monthly calculations, rate caches, state persistence, multi-tab concurrency, default budget standards, data deletion, and project rule cleanup. Automation excluded real `data/**/*.json` writes, live Yahoo Finance requests, and existing user browser processes.
+
+### Checks That Passed
+
+- `functions.py` and `main_web.py` passed Python 3.12 `py_compile`.
+- All 48 Python unit tests passed. Coverage included actual annual trading-day `Close`, year and `as_of` boundaries, unrounded annual averages, amount and total consistency, invalid numbers, the CNY identity rate, annual state compatibility and tombstones, rejection of corrupt state, multi-tab CAS and write ordering, Safari tab heartbeat leases, atomic defaults, monthly cache freshness, full validation before deletions, prior monthly calculation details, and repository upload.
+- All 57 Node behavior tests passed. Coverage included the single state write pipeline, read-only initialization, bfcache lifecycle, tab heartbeat, retention of 61 months, default standards editing, input focus, monthly details, async month-switch races, annual rates and calculation, annual year-switch races, stale results, and rollback after failed deletion.
+- `node --check` passed for `web/js/app.js`, `tests/helpers/dom-stub.js`, and `tests/helpers/browser-probe.js`.
+- `git diff --check` passed and `git diff -- data` was empty. The implementation and tests left real `data/**/*.json` intact.
+
+### Confirmed Behavior
+
+- Annual rates average actual `Close` observations from January 1 of the selected year through the cutoff. They omit weekends and holidays, `Adj Close` fallback, and the monthly `(Open + Close) / 2` and calendar-fill rules.
+- Annual amounts and compact results enter the existing write pipeline by year. Raw market data stays out of persistent state. Editing an annual budget does not create a monthly standards snapshot. Monthly calculations retain their existing semantics.
+- A regular state PUT in conflict is all-or-nothing. A delayed older request from a tab cannot overwrite a newer one. Closing a page salvages only logical groups with no conflicts. If Safari omits a close event, the backend removes disconnected tabs and triggers shutdown after the then-current lease of about 20 seconds.
+- A page is read-only until server state is read successfully, guarding against stale localStorage writes. Trimming localStorage to 60 months creates no server deletion tombstones.
+- Saving and restoring defaults uses `defaults_revision` for optimistic concurrency. A failed delete or write preserves the current in-memory defaults.
+- Both monthly and annual rate requests prevent late responses from overwriting the current selection. If the month changes during a calculation, the result saves to the month that started it and leaves the selected month untouched.
+- A current-month cache is fresh only if updated that day. A historical cache must cover the complete month. Batch deletion validates every month before changing any file.
+
+### Environment Limits
+
+- macOS Safari was unavailable. A frontend heartbeat stub and backend lease timeout unit tests reproduced a missing Safari close signal. Timing on real Safari was not verified. Normal close still used immediate unregister, and the fallback limit at the time was about 20 seconds plus the configured shutdown grace period.
+- The real browser layout smoke test asserted desktop at 1280 px and mobile at 390 px. The isolated Edge renderer exited before the debug endpoint was ready in the restricted environment, so the run reported `SKIP`. Final pixel layout remained unverified in a real browser. Automated and static checks covered DOM behavior, responsive structure, and CSS syntax.
+- No live Yahoo Finance requests were made. Online availability and live response formats were outside the run. The app handles this dependency with network checks, strict rate normalization, and per-currency errors.

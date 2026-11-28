@@ -1,4 +1,4 @@
-"""订阅与资产状态契约；文件写入测试全部定向到临时目录。"""
+"""Validate subscriptions and assets with all file writes redirected to temporary directories."""
 
 import unittest
 
@@ -27,8 +27,8 @@ def portfolio():
             {
                 "id": "cash-cny",
                 "kind": "cash",
-                "location": "深圳",
-                "name": "消费账户",
+                "location": "Shenzhen",
+                "name": "Spending Account",
                 "purpose": "spending",
                 "currency": "CNY",
                 "amount": 3000,
@@ -36,8 +36,8 @@ def portfolio():
             {
                 "id": "term-usd",
                 "kind": "term",
-                "location": "汇丰银行",
-                "name": "美元定期",
+                "location": "HSBC",
+                "name": "US Dollar Term Deposit",
                 "purpose": "other",
                 "currency": "USD",
                 "amount": 2000,
@@ -67,7 +67,7 @@ class SubscriptionAssetStateTests(unittest.TestCase):
         self.assertEqual(
             state["subscriptionsByMonth"]["2026-09"]["items"][0]["appliesTo"],
             {"Mainland": True, "Overseas": True},
-            "旧订阅缺少地点字段时必须兼容为内地、海外均适用",
+            "Legacy subscriptions without a region field apply to both regions",
         )
         self.assertFalse(state["subscriptionsByMonth"]["2026-10"]["items"][0]["included"])
         self.assertEqual(state["subscriptionsByMonth"]["2026-10"]["retiredIds"], [])
@@ -118,32 +118,32 @@ class SubscriptionAssetStateTests(unittest.TestCase):
 
     def test_subscription_validation_rejects_corrupt_boundaries(self):
         invalid = [
-            ({"subscriptionsByMonth": []}, "subscriptionsByMonth 必须是对象"),
-            ({"subscriptionsByMonth": {"2026-13": {"items": []}}}, "月份无效"),
+            ({"subscriptionsByMonth": []}, "subscriptionsByMonth must be an object"),
+            ({"subscriptionsByMonth": {"2026-13": {"items": []}}}, "has an invalid month"),
             ({"subscriptionsByMonth": {"2026-09": {"items": [
                 subscription("bad", currency="EUR")
-            ]}}}, "仅支持 CNY"),
+            ]}}}, "currency must be CNY, HKD, or USD"),
             ({"subscriptionsByMonth": {"2026-09": {"items": [
                 subscription("bad", amount=True)
-            ]}}}, "amount 必须是非负有限数字"),
+            ]}}}, "amount must be a non-negative finite number"),
             ({"subscriptionsByMonth": {"2026-09": {"items": [
                 subscription("bad", included=1)
-            ]}}}, "included 必须是布尔值"),
+            ]}}}, "included must be a Boolean"),
             ({"subscriptionsByMonth": {"2026-09": {"items": [
                 subscription("bad", appliesTo={"Mainland": True})
-            ]}}}, "appliesTo 必须同时包含 Mainland 和 Overseas"),
+            ]}}}, "appliesTo must include both Mainland and Overseas"),
             ({"subscriptionsByMonth": {"2026-09": {"items": [
                 subscription("bad", appliesTo={"Mainland": False, "Overseas": False})
-            ]}}}, "appliesTo 至少选择一个预算区域"),
+            ]}}}, "appliesTo must select at least one budget region"),
             ({"subscriptionsByMonth": {"2026-09": {
                 "items": [], "retiredIds": "bad",
-            }}}, "retiredIds 必须是数组"),
+            }}}, "retiredIds must be an array"),
             ({"subscriptionsByMonth": {"2026-09": {
                 "items": [], "retiredIds": ["same", "same"],
-            }}}, r"retiredIds\[1\] 重复"),
+            }}}, r"retiredIds\[1\] duplicates"),
             ({"subscriptionsByMonth": {"2026-09": {
                 "items": [subscription("same")], "retiredIds": ["same"],
-            }}}, "retiredIds 不能包含仍在 items 中的项目"),
+            }}}, "retiredIds cannot contain an ID still present in items"),
         ]
         for payload, message in invalid:
             with self.subTest(payload=payload):
@@ -159,7 +159,7 @@ class SubscriptionAssetStateTests(unittest.TestCase):
         })
         self.assertEqual(
             state["subscriptionsByMonth"]["2026-09"]["retiredIds"], [],
-            "旧快照缺少字段时应兼容为空墓碑列表",
+            "A legacy snapshot with no retiredIds field reads as an empty list",
         )
         self.assertEqual(
             state["subscriptionsByMonth"]["2026-10"],
@@ -170,22 +170,22 @@ class SubscriptionAssetStateTests(unittest.TestCase):
         invalid = []
         bad_rate = portfolio()
         bad_rate["rates"]["USD"] = 0
-        invalid.append((bad_rate, "rates.USD 必须是正有限数字"))
+        invalid.append((bad_rate, r"rates\.USD must be a positive finite number"))
         bad_cny = portfolio()
         bad_cny["rates"]["CNY"] = 0.99
-        invalid.append((bad_cny, "rates.CNY 必须是 1"))
+        invalid.append((bad_cny, r"rates\.CNY must be 1"))
         bad_amount = portfolio()
         bad_amount["items"][0]["amount"] = float("nan")
-        invalid.append((bad_amount, "amount 必须是非负有限数字"))
+        invalid.append((bad_amount, "amount must be a non-negative finite number"))
         bad_kind = portfolio()
         bad_kind["items"][0]["kind"] = "crypto"
-        invalid.append((bad_kind, "kind 必须是 cash"))
+        invalid.append((bad_kind, "kind must be cash, term, or investment"))
         empty_base = portfolio()
         empty_base["calculationBase"] = {"CNY": 0, "HKD": 0, "USD": 0}
-        invalid.append((empty_base, "至少一种币种必须大于 0"))
+        invalid.append((empty_base, "must be greater than zero for at least one currency"))
         unknown_base = portfolio()
         unknown_base["calculationBase"] = {"CNY": 20000, "EUR": 100}
-        invalid.append((unknown_base, "calculationBase 包含未知币种"))
+        invalid.append((unknown_base, "calculationBase contains unknown currencies"))
 
         for value, message in invalid:
             with self.subTest(message=message):

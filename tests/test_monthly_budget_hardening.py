@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""审计回归：月度行情边界、重复日期和零金额币种。"""
+"""Regression tests for monthly rate boundaries, duplicate dates, and zero amounts."""
 
 import unittest
 
@@ -36,7 +36,7 @@ class MonthlyBudgetHardeningTests(unittest.TestCase):
         self.assertNotIn("rates_dict", result)
 
     def test_rate_series_cannot_be_backfilled_before_its_first_observation(self):
-        with self.assertRaisesRegex(ValueError, "汇率不覆盖行程日"):
+        with self.assertRaisesRegex(ValueError, "do not cover these itinerary dates"):
             calculate_travel_budget(
                 [{"date": "2026-01-01", "location": "Home", "is_travel": False}],
                 "Mainland", 2026, 1,
@@ -45,7 +45,7 @@ class MonthlyBudgetHardeningTests(unittest.TestCase):
             )
 
     def test_itinerary_dates_outside_requested_month_are_rejected(self):
-        with self.assertRaisesRegex(ValueError, "计算月份以外"):
+        with self.assertRaisesRegex(ValueError, "dates outside the budget month"):
             calculate_travel_budget(
                 [{"date": "2026-02-01", "location": "Home", "is_travel": False}],
                 "Mainland", 2026, 1,
@@ -61,7 +61,7 @@ class MonthlyBudgetHardeningTests(unittest.TestCase):
         self.assertEqual(currencies, ["CNY"])
 
     def test_unknown_extra_currency_is_rejected_instead_of_silently_dropped(self):
-        with self.assertRaisesRegex(ValueError, "额外预算包含未知币种：EUR"):
+        with self.assertRaisesRegex(ValueError, "Extra budget contains unknown currencies: EUR"):
             normalize_defaults_payload({
                 "variable": {"Home": {"CNY": 10}},
                 "fixed": {"Mainland": {"CNY": 1}, "Overseas": {"USD": 1}},

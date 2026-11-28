@@ -1,5 +1,5 @@
-/* 地点、币种名称与颜色查询。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
+/* Location names, currency names, and color lookup.
+ * Cross-module calls are injected by web/js/app.js. Each module exports its own interface.
  */
 (function register(registry) {
   'use strict';
@@ -7,6 +7,29 @@
     dependencies: Object.freeze(["shared","state"]),
     create({ shared: sharedModule, state: stateModule }, service = {}) {
       const { state } = stateModule;
+
+      // Keep stored names intact. Only the original built-in labels get English display names.
+      const LOCATION_LABELS = new Map([
+        ['Shenzhen', ['深圳', 'Shenzhen']],
+        ['Hong_Kong', ['香港', 'Hong Kong']],
+        ['Chengdu', ['成都', 'Chengdu']],
+        ['Shanghai', ['上海', 'Shanghai']],
+        ['Taipei', ['台北', 'Taipei']],
+        ['Bangkok', ['曼谷', 'Bangkok']],
+        ['Extra', ['额外预算', 'Extra Budget']],
+      ]);
+      const CURRENCY_LABELS = new Map([
+        ['CNY', ['人民币', 'Chinese Yuan']],
+        ['HKD', ['港币', 'Hong Kong Dollar']],
+        ['USD', ['美元', 'US Dollar']],
+        ['TWD', ['新台币', 'New Taiwan Dollar']],
+        ['THB', ['泰铢', 'Thai Baht']],
+      ]);
+
+      function translateBuiltinLabel(labels, key, name) {
+        const label = labels.get(key);
+        return label && name === label[0] ? label[1] : name;
+      }
 
       function locName(key) {
         if (key === 'Extra') return '额外预算';
@@ -24,19 +47,23 @@
         return c ? c.name : key;
       }
 
-      /** 当前编辑目标下的自定义地点列表（默认标准草稿模式取草稿） */
+      function displayLocationName(key, name = service.locName(key)) {
+        return translateBuiltinLabel(LOCATION_LABELS, key, name);
+      }
+
+      /** Custom locations for the active editor. Default standards use the draft. */
       function activeCustomLocations() {
         if (state.editingDefaults && state.defaultsDraft) return state.defaultsDraft.locations || [];
         return state.customLocations || [];
       }
 
-      /** 当前编辑目标下的自定义币种名（默认标准草稿模式取草稿） */
+      /** Custom currency names for the active editor. Default standards use the draft. */
       function activeCustomCurrencies() {
         if (state.editingDefaults && state.defaultsDraft) return state.defaultsDraft.currencyNames || {};
         return state.customCurrencies || {};
       }
 
-      /** 全部地点列表（默认 + 当月自定义），用于颜色索引与展示 */
+      /** All default and monthly custom locations, used for color indexing and display. */
       function allLocations() {
         const defaults = state.monthLocations || (state.meta && state.meta.locations) || [];
         const byKey = new Map(defaults.map((loc) => [loc.key, loc]));
@@ -44,7 +71,7 @@
         return Array.from(byKey.values());
       }
 
-      /** 地点所属类别：variable（定居）| travel（旅居） */
+      /** Location category, either variable (residence) or travel. */
       function locationCategory(loc) {
         const d = (state.monthLocations || state.meta && state.meta.locations || []).find((l) => l.key === loc);
         if (d) return d.category;
@@ -52,7 +79,7 @@
         return c ? c.category : null;
       }
 
-      /** 地点币种：默认地点取默认，自定义地点取用户输入 */
+      /** Use the configured currency for default locations and the user-entered currency for custom locations. */
       function locationCurrency(loc) {
         const d = (state.monthLocations || state.meta && state.meta.locations || []).find((l) => l.key === loc);
         if (d) return d.currency;
@@ -60,7 +87,7 @@
         return c ? c.currency : null;
       }
 
-      function currencyName(key) {
+      function rawCurrencyName(key) {
         if (state.monthCurrencyNames && state.monthCurrencyNames[key]) {
           return state.monthCurrencyNames[key];
         }
@@ -69,6 +96,10 @@
         }
         const customs = service.activeCustomCurrencies();
         return (customs && customs[key]) || key;
+      }
+
+      function currencyName(key) {
+        return translateBuiltinLabel(CURRENCY_LABELS, key, rawCurrencyName(key));
       }
 
       function currencyPriority() {
@@ -102,7 +133,7 @@
         return r ? r.name : key;
       }
 
-      /* ---------- 地点差异化配色 ---------- */
+      /* ---------- Location colors ---------- */
       function hexToRgba(hex, alpha) {
         const n = parseInt(hex.slice(1), 16);
         return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
@@ -113,8 +144,8 @@
         return sharedModule.LOC_COLORS[idx >= 0 ? idx % sharedModule.LOC_COLORS.length : 0];
       }
 
-      /** 返回内联 CSS 变量（--lc 主色 / --lc-soft 浅色 / --lc-border 边框色），
-       *  用于芯片、日历格子、行程分组的地点色标注 */
+      /** Inline CSS variables for the main, light, and border colors (--lc, --lc-soft, --lc-border).
+       *  Location chips, calendar cells, and itinerary groups use these colors. */
       function locColorVars(loc) {
         const c = service.locColor(loc);
         return `--lc:${c};--lc-soft:${service.hexToRgba(c, 0.16)};--lc-border:${service.hexToRgba(c, 0.55)}`;
@@ -122,6 +153,7 @@
 
       Object.assign(service, {
         locName,
+        displayLocationName,
         activeCustomLocations,
         activeCustomCurrencies,
         allLocations,

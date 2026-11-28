@@ -1,185 +1,118 @@
-# 多币种预算计算器（Web 版）
+# Monthly Budget
 
-本地网页版互动界面，通过本地端口在浏览器中运行，默认地址 <http://127.0.0.1:8123>；启动后会自动打开浏览器。
-（早期的命令行入口已删除，现在只有 Web 版。）
+Monthly Budget is a multi-currency budgeting web app that runs locally in your browser. It opens the browser at startup and listens at <http://127.0.0.1:8123> by default. The current edition is web-only.
 
-## 计算规则
+## Calculation Rules
 
-### 月度预算
+### Monthly Budget
 
-| 预算类型 | 规则 |
+| Budget type | Rule |
 | --- | --- |
-| **可变预算（定居）** | `每日预算额 × 当月在此地定居天数`，每一天按**当日汇率**折算人民币后求和 |
-| **固定预算（订阅）** | 当月勾选订阅项目按 CNY / HKD / USD 汇总：月付使用填入金额，年付使用 `金额 ÷ 12`；各币种月均合计再乘当月平均汇率，每月只计算一次 |
-| **旅游/旅居预算** | `每日预算 × 旅游天数`（逐日汇率折算）**+ 单次预算 × 当月平均汇率**（每个旅居地点**每月只算一次**） |
+| **Variable budget (residence)** | Convert the daily budget to CNY at each day's exchange rate for the days spent at that location, then sum the amounts. |
+| **Fixed budget (subscriptions)** | Group subscriptions selected for the month by CNY, HKD, and USD. Use the entered amount for monthly plans and `amount ÷ 12` for annual plans. Convert each currency's monthly total at the monthly average exchange rate, once per month. |
+| **Travel budget** | Convert `daily budget × travel days` at each day's exchange rate and add `one-time budget × monthly average rate`. Charge each travel location's one-time budget once per month. |
 
-月度外币汇率保持原有算法：Yahoo Finance 同一交易日同时有 `Open` 与 `Close` 时取
-`(Open + Close) / 2`；再对齐到所选月份的每个自然日。周末、节假日等缺失日使用最近可用值，
-当前月尚未发生的日期使用本月至截至日的日均汇率估算。CNY 对人民币的汇率恒为 1。
-若在**当前月份的 1 日**计算时 Yahoo 尚未提供本月行情，应用会自动改用**上一个自然月各币种的月平均汇率**，
-并在计算结果警告中标明回退来源；其它日期或历史月份仍会明确报告行情错误，不会静默套用旧数据。
+The monthly exchange rate algorithm takes `(Open + Close) / 2` when Yahoo Finance supplies both `Open` and `Close` for a trading day, then aligns rates to every calendar day in the selected month. It uses the nearest available value for missing days such as weekends and holidays. For future days in the current month, it uses the average daily rate from the start of the month through the cutoff date. The CNY rate is always 1.
 
-所有预算标准、年度金额和汇率统计中的币种统一按 **CNY、HKD、USD** 优先，其余币种按三个字母代码的
-字母顺序显示。
+On **the first calendar day of the current month**, if Yahoo has yet to publish current-month data, the app uses the **previous calendar month's average exchange rate for each currency** and includes the fallback source in the result warnings. Rate failures on other dates or for historical months are reported explicitly.
 
-默认预算标准以运行时页面和 `GET /api/meta` 返回值为准：`core/standards/builtin.py` 提供出厂配置；若存在
-`data/defaults.json` 且文件校验通过，则使用用户在「⚙ 默认预算标准」中保存的覆盖值；损坏文件会在页面明确提示，
-不会被当作空配置覆盖。README 不重复维护具体金额。
+Budget standards, annual amounts, and exchange rate statistics show **CNY, HKD, and USD** first, followed by other currencies in alphabetical order by three-letter code.
 
-### 全年预算
+The running app and `GET /api/meta` show the effective budget standards. `core/standards/builtin.py` supplies factory defaults, and a valid `data/defaults.json` file supplies overrides saved from **Default Standards**. The app reports a corrupt file and preserves its contents. The effective sources above contain the actual amounts.
 
-- 「全年总览」中的全年预算与月度预算相互独立。当前年份只统计到运行日的**上一自然日**，避免把盘中价格冒充收盘价；历史年份截至该年 12 月 31 日。
-- 全年预算输入固定为 **CNY、HKD、USD** 三种货币；旧状态里保存的其它币种不会显示或参与新一轮计算。
-- 每种外币只取该年 1 月 1 日至截至日（含）Yahoo Finance 返回的**实际交易日 `Close`**；周末、节假日、未来日期及其他非交易日不补值，也不使用月度的 `(Open + Close) / 2` 或日历日填充逻辑。
-- 年平均汇率是该币种上述有效 `Close` 观测值的算术平均。页面同时显示样本数量和实际覆盖到的最新收盘日。
-- 每种货币的全年当地金额乘以该币种年平均汇率，得到折合人民币金额；各币种折合人民币金额相加即全年预算。金额必须是非负有限数字。
-- 某币种汇率获取失败时，金额为 0 不影响其他币种；金额非 0 时拒绝生成不完整的全年总额。
+### Annual Budget
 
-## 功能
+- The annual budget in **Annual Overview** is independent of the monthly budget. The current year uses data through the **previous calendar day** to exclude intraday prices. A historical year ends on December 31.
+- Annual inputs use **CNY, HKD, and USD** exclusively. Other currencies in older state are excluded from the UI and new calculations.
+- For each foreign currency, use only the Yahoo Finance `Close` values on **actual trading days** from January 1 through the cutoff date, inclusive. Weekends, holidays, future dates, and other non-trading days are excluded. The monthly `(Open + Close) / 2` and calendar-day fill rules do not apply.
+- The annual average exchange rate is the arithmetic mean of those valid `Close` observations. The page shows the number of observations and latest actual close date.
+- Multiply each currency's annual amount by its annual average rate, then sum the converted CNY amounts. Inputs must be finite and nonnegative.
+- A failed rate fetch for a currency with a zero amount leaves other currencies unaffected. When a currency has a positive amount and no rate, the app refuses to produce a partial annual total.
 
-1. **Spendee 风格浅色双层导航**：页面采用浅灰蓝背景、蓝灰文字、白色低阴影卡片与可读的深绿色主操作；
-   固定在视口顶部的白色全局栏保留原有悬浮位置和响应式排版。品牌、
-   「**预算计算** / **数据面板**」、月份切换和数据管理统一放在全局栏。其下的上下文栏把
-   **居住区域 / 包含旅居**放在左侧，把预算计算的**订阅管理 / 预算标准 / 行程安排 / 计算结果**子导航放在中间，
-   把「**⚙ 默认预算标准** / **更新预算**」放在右侧。固定预算表只读显示订阅月均汇总，
-   页面不再设置“确认当月预算标准”门禁。
-2. **订阅管理是固定预算的唯一来源**：订阅管理是预算标准之前的独立功能分区，CNY / HKD / USD
-   三栏并排展示，每栏各有本币种的新增按钮；各订阅项目使用彼此分隔的圆角卡片，本月卡片可删除和编辑名称、每月/每年周期及金额，币种由所在栏固定，
-   不在卡片内改换。每个项目的“计入默认”与“计入当月预算”是两个独立勾选框：取消前者表示从本月之后永久取消，
-   本月与更早月份保留，已有和新建的后续月份都会移除；后者只决定该项目是否进入当前月固定预算。
-   「⚙ 默认预算标准」弹窗的订阅目录负责长期默认项目定义
-   以及没有最近月份快照时的初始值。卡片的“适用预算”下拉可分别勾选“对内地预算使用”和“对海外预算使用”；
-   旧卡片默认两者都勾选，至少保留一个区域。只适用于某一区域的项目不会出现在另一区域月份视图，也不会计入
-   另一区域的固定预算。
-   升级后首次打开该弹窗时，旧月份已有订阅及原“计入默认”状态会先进入未保存草稿，确认保存后才成为
-   正式默认订阅目录。
-   每个月保存独立订阅快照；默认项目在新月份重新使用默认目录金额，某个月单独改动金额只保存在该月。永久取消
-   会清理取消月之后已经存在的月份，并用取消标记阻止相同项目 ID 被默认目录重新加入，不改动取消月和更早月份。
-   月付金额直接计入，年付金额除以 12 后计入当月；固定预算的 CNY、HKD、USD 三项只读，避免再维护一套手工金额。旧状态没有订阅字段时仍可读取，
-   但旧手工固定/额外预算不会自动伪装成订阅，历史月份由用户逐月补录。
-3. **旅居开关与选择**：「**是否包含旅居**」默认关闭；**只有勾选后**才显示旅居地点
-   选择下拉，以及**当月**预算标准页的「旅居预算标准」栏目（栏目内**只显示已勾选的旅居地点**）。
-   可勾选/全选/清空本次计算包含的旅居地点（如仅选曼谷则上海、台北的旅居费用不计入），
-   计算时未选中的旅居行程会给出明确提示。（上下文栏「⚙ 默认预算标准」弹窗不受此开关限制，见第 4 条。）
-4. **新建每日/旅居预算标准**：当某月需要的**旅居地点或定居地点**不在默认标准中时，
-   可点击卡片底部「＋ 新建」添加（地点名称 + 币种代码 + 每日/单次金额），
-   自动出现在地点选择 chips、旅居下拉、日历与计算中；页面上方表格里的新建标准**默认按月单独保存**。
-   在上下文栏「⚙ 默认预算标准」弹窗里新建的地点/币种则属于默认标准，点「**保存默认配置**」后生效
-   （一般币种按 `币种CNY=X` 从 Yahoo Finance 获取）。
-5. **两个互不影响的区域**：当月标准直接显示在「预算标准」页，服务器默认标准放在上下文栏的弹窗里。
-   - **当月预算标准**（「预算标准」页，随月份切换，标题显示当前年月）：金额改动只影响本月，
-      写入 `data/months/YYYY-MM.json` 的完整月份实体；提供「**恢复默认**」（本月改回当前默认值）和
-     「**恢复出厂默认**」（删除 `data/defaults.json`，恢复 `core/standards/builtin.py` 出厂值，**不改动本月数值**）。
-   - **服务器默认配置**（上下文栏右侧「**⚙ 默认预算标准**」按钮，点击弹出界面）：
-      弹窗明确分为“每日与旅居预算标准”和“订阅项目管理”两部分；“＋ 新建定居地点”位于前者标题右侧，
-      后者只显示仍勾选“计入默认”的项目，并按 CNY、HKD、USD 稳定排序，维护之后确认新增月份使用的标准金额。点「**保存默认配置**」
-      写入 `data/defaults.json`（新月份使用；保存不会改动当月），
-     或点「**放弃修改**」丢弃草稿；✕ 或点击遮罩关闭，有未保存改动时会先询问。
-   - 弹窗顶部有「**显示全部旅居预算**」开关（默认**不勾选**）：
-     - **不勾选**：显示全部每日预算及本月行程里出现过的旅居地点；
-     - **勾选**：显示全部每日预算及**全部**旅居地点；
-     - 该开关只是**展示过滤**：不写任何文件、不改动当月数值，也不影响计算；
-     - 因此旅居预算栏目在弹窗里**始终可见**（不像当月面板那样依赖「包含旅居」开关），关掉开关也能编辑默认旅居标准。
-    - **保存默认配置不会写任何已有月份**：每个已保存月份本身就是完整快照；新默认只供之后确认新增的月份使用。
-      若想让本月立刻使用新的默认值，请在当月区域点「恢复默认」。
-6. **「与默认值不同」标记**：两个界面里任何与服务器默认值不同的行都会显示
-   **「与默认值不同 · 默认 N」标记**（弹窗内显示「与已保存默认值不同」，并带「**还原**」按钮，
-   把该项恢复为已保存的默认值）。当月表格的标记不加按钮，避免误改另一侧。
-7. **行程管理（按地点索引）**：选择定居/旅居地点 → 在**月历**上点击两个日期快速选定时间段
-   （支持连续多段、手动日期输入、重叠自动去重），行程按月分别保存。切换到尚无任何保存数据的月份时，
-   页面先询问「**是否要新增XXXX年XX月的预算数据？**」；取消后保留原月份且不写入空记录，确认后才创建目标月数据。
-8. **数据面板**：数据面板只保留「**年度总览 / 资产管理**」两个分区，不再提供月度汇率走势图或
-   独立月度汇率接口。启动后和手动点击「**更新预算**」时，计算用例自动取得本次实际需要的币种并缓存；
-   CNY 始终使用人民币恒等汇率 1，不请求任何人民币替代行情。月中计算时，尚未发生日期统一使用
-   **本月截至当天的日均汇率**估算；这些未来估算值不会写入磁盘缓存，避免下次运行时被误当成历史实际汇率。
-9. **全年总览**：这是数据面板的第一分区，左侧按年份计算全年预算，右侧以折线图比较已计算过的各月总预算；
-   时间段下拉列出全部已保存月份，并在有固定高度和纵向滚动条的列表中标记“待计算/结果过期”；图表仍只绘制有效结果。
-   月份、总预算、区域和是否旅居只在鼠标悬停对应月份点时显示，不再另列明细表。
-   选择年份后，页面加载该年年初至截至日的实际交易日 `Close` 年平均汇率；全年输入只显示
-   CNY、HKD、USD。程序启动和切换年度时自动取得年度行情并更新全年预算，同时保留「**更新全年预算**」手动按钮。
-    当前年按运行日的上一自然日截止，历史年按 12 月 31 日截止；全年输入和结果按年份独立保存，不会改动月度行程、标准或结果。
-   修改全年金额或年度行情覆盖范围变化后，旧总额会立即失效并持久化为待重算状态；重新打开页面也不会把旧总额恢复为当前结果。
-   若强制刷新只取得部分币种或完全失败，页面会保留上一次完整有效结果并给出警告，不会把它误标为已用不完整行情重算。
-   月度预算输入变更后，旧结果仍保留供追溯，但会明确标记为过期，并在重新计算前退出各月比较，避免把旧结果误当成当前结果。
-10. **资产管理**：数据面板新增独立“资产管理”分区。活期存款、定期存款和投资使用统一编号的三栏卡片布局，
-    每个资产条目与订阅项目一样使用彼此分隔的圆角卡片，窄屏自动重排；条目分类由所在的活期、定期或投资板块决定，
-   卡片只用两行维护“项目”以及“金额 + 币种”，其中金额位于币种左侧且输入框更短。旧状态里的地点和用途继续兼容保留，
-   但不再作为界面可编辑字段。顶部两张紧凑组合指标卡分别只展示“当前资产总额 + 相对计算基数”和
-   “现金率 + 投资资产率 + 存款率”，后续指标空间保留在整行右侧而不放入卡片内部；其中存款率为
-   “活期与定期 ÷ 当前资产”。币种结构将 CNY、HKD、USD 按固定顺序绘制在同一条堆叠占比条中，并随资产编辑实时重绘。
-   计算基数可分别填写 CNY、HKD、USD，面板会直接显示三种基数合计折合的人民币数额，再按同一组参考均值与资产总额比较；右侧 HKD/USD
-    汇率只读卡片保持紧凑。CNY 汇率固定为 1，HKD 与 USD 自动使用截至上一自然日
-    最近 365 个已完成自然日内 Yahoo Finance 实际交易日 `Close` 的算术平均；页面展示样本数和观测截止日，并可手动刷新。
-   缺少外币行情时只显示已知部分并标记“待补汇率”，旧状态里的手填汇率不会作为回退值参与新换算。
-11. **结果页展示**：顶部总额卡片下方是**两张明细表**——**每日预算明细**（通栏，含当地每日预算额、
-   天数、当地合计、折合人民币）和**固定预算明细**（订阅月均固定预算及旅居一次性费用）；每张表的合计显示在
-   **卡片标题右侧**，顶部胶囊同步显示 **可变 / 固定**，两者相加正好等于本月总预算。旧结果里的额外预算
-   只作过期追溯提示，不会恢复为可编辑来源。
-   金额列只写数字（币种单独一列，不再每格重复币种代码），居住区域显示中文「内地 / 境外」；
-   窄屏（≤980px）自动变单列，表格放不下时在卡片内横向滚动而不挤压列。
-12. **自动保存与快速恢复**：每月行程、选项、标准、订阅和计算结果写入独立的
-    `data/months/YYYY-MM.json`；年度、资产和最后选择月份写入 `data/global.json`；默认预算与默认订阅写入
-    `data/defaults.json`。月度汇率写入 `data/rates/`，年度及资产原始行情不写入磁盘；浏览器 localStorage 只作本机缓存。
-   换电脑或换浏览器后，只要仓库里的 `data/` 同步过来，就能读到全部数据。
-   关闭页面时做最后一次保存，默认保留 2 秒刷新宽限期后停止服务、释放端口；Safari 等浏览器漏发关闭事件时，
-   服务器会在标签页失联约 5 分钟后兜底退出，避免后台标签页节流造成误退出。
-   每个标签页各自保留尚未写入服务器的草稿。重新打开时可逐份核对草稿的时间、月份和年份，取消会保留草稿。
-   恢复新版草稿仅更新实际编辑的年份或资产组合，旧格式草稿会提示整组覆盖范围。
-   重新打开网页自动恢复到上次的月份并读取已保存数据；随后自动更新年度预算，并在当前月已有行程时自动更新月度预算，
-   两者都保留手动更新按钮，自动过程不会强制切换当前页签。
-   顶部**切换月份时同步切换**该月的行程安排、预算标准、订阅快照、计算结果，以及内地/境外与旅居勾选；
-   没有数据的目标月份必须先确认新增。
-13. **最新完整备份与显式恢复**：关闭最后一个页面、以 Ctrl+C 正常停止服务、清空全部或执行 v1 迁移时，程序在
-    `backups/` 下先发布一个新快照，例如 `2026-11-01_14-15-16.123_UTC+0800_run-01234567/`。
-     每个 v2 快照复制 `data/global.json`、当时存在的 `data/months/*.json` 及可选的 `data/defaults.json`；
-     发布前逐个核对 JSON、恢复所需的数据结构及 SHA-256，并在清单登记文件大小、文件标识和时间戳，另存 `manifest.sha256` 供清理时核对清单。
-     不复制可重建的 `data/rates/`。新快照完整验真后，稳定状态自动删除其它已识别旧快照，只保留最新一份；
-     迁移或恢复期间可临时保护多份。旧版快照缺少发布验真记录、文件标识或时间戳变化、目录含额外文件或链接时，
-     系统保留该目录并报告待清理。旧版 v2 快照仍可选中恢复，恢复时按内容重新核对 SHA-256。Git 忽略 `backups/`。
-     「数据管理」只读取各快照的 `manifest.json` 和文件元数据来列出目录，不扫描历史 payload；只有再次确认恢复某个 v2
-     快照后，服务才读取所选 payload 并校验 JSON、大小和 SHA-256，同时校验当前原始字节令牌，并先为当前有效数据
-     建立新的恢复前快照。当前 JSON 已损坏时不把它发布成有效备份，而是把原始字节保存在 `data/legacy/recovery-*`。
-     v1 迁移事务提交前同时保护迁移前 v1 快照和迁移后的可恢复 v2 检查点，提交后只保留 v2 检查点。恢复成功后先为
-     已恢复的当前数据发布新完整快照，再退休恢复源与恢复前快照；清空后不创建仅含默认值的不完整退出快照。
-     恢复后的旧计算结果会标记为待重算。自动退出时若备份失败，
-     服务保持运行。月份目录中附带的 Finder 等系统文件不影响日常备份。清空前若存在额外文件，页面会提示先移出保留。
-14. **关闭页面自动停止服务**：关闭最后一个浏览器页面后，先把本标签页尚未保存的 v2 月份/全局实体写入各自权威文件，
-    成功并完成退出备份后再退出进程、释放端口。任一标签页报告写入失败或数据包超限时，其他标签页的正常关闭也会保留服务，直至草稿恢复并同步。页面每 5 秒刷新一次服务器租约，
-   即使 Safari 没有送达 `pagehide` / `sendBeacon`，失联租约也会在约 5 分钟后被清理并触发退出。最终状态若超过浏览器
-   keepalive 限额，页面只发送轻量注销并保留本机镜像，服务保持运行以避免把未传输数据误当作已保存。进入浏览器前进/后退缓存时
-   不会立即注销标签页，普通刷新和多标签页按各自生命周期注册，不会误杀服务。后端心跳只续期已经注册的标签页；关闭时仍在途、
-   但晚于注销到达的旧心跳不会重新复活租约，仍存活但首次注册丢失的页面会显式补注册。不同标签页按月份/年份键合并；若同时修改同一键，
-   旧基线写入会被拒绝，页面自动刷新比较基线并保留本机修改供重试。普通保存已经落盘、但响应尚未返回时，关闭页重放的
-   **旧修订相同内容**按幂等成功处理；首次保存失败或冲突后还会短延迟重试一次。只有内容确实不同的旧写入仍保持冲突并让服务继续
-   运行，避免为释放端口而覆盖数据。可用 `--no-autoshutdown` 关闭自动停止。
-15. **Yahoo 数据源检测**：打开网页时自动检测能否从 Yahoo Finance 下载汇率数据；探测会把调用所需的 `as_of`
-    日期显式传入底层，并设有独立的页面等待上限。yfinance 内部已经开始的 cookie/crumb 或备援线程不一定能被外层强制取消，
-    因此超时只说明本次探测未完成；主下载和 `Ticker.history` 的具体失败类型会保留在错误中，便于区分 TLS、限流和空数据。
-    Windows 的 Python UTF-8 mode 若遇到中文安装路径，程序会把同一份 CA 内容发布到系统临时目录中的 ASCII 路径供
-    libcurl 使用，TLS 校验仍然开启。页面不会把数据源失败直接断言成本机网络或 VPN 故障，并可一键重新检测。
-    计算/汇率拉取失败时横幅也会同步点亮。
-16. **汇率缓存**：计算月度预算时下载的汇率数据自动保存到服务端 `data/rates/YYYY-MM.json`；
-    再次访问该月时**先查内存缓存 → 磁盘缓存，都没有才下载**，避免重复请求 Yahoo Finance。
-    预算计算自动触发行情获取；前端不提供独立月度汇率拉取或展示入口。
-    新版磁盘缓存会校验月初至应有截止日的每个自然日和值；缺少中间日期或出现非法值会按损坏缓存处理并重新下载。
-    年度与资产最近 365 天的 `Close` 使用与月度分离的进程内缓存，不写入月度磁盘缓存。
-17. **数据管理与远程备份**：全局栏「数据管理」弹窗展示资产组合、全年输入/结果、各月份已保存的订阅、行程、标准修改、
-     计算结果、汇率缓存和不可变备份，支持**按月份删除**、**整库恢复**、**清空全部保存数据**及**保存并上传预算数据**。
-    程序绝不会自动上传用户数据；只有用户当次点击上传并确认后，上传请求才携带显式确认标记。
-     此时程序先排空待保存的更改，上传范围限于 `data/global.json`、`data/months/YYYY-MM.json`、
-     `data/defaults.json`，并提交 v1 `data/app-state.json` 的删除；`data/rates/` 与 `data/legacy/` 不进入应用内上传提交。
-    需要已配置 Git 远程、登录并建立对应的远程分支。应用逐提交检查尚未推送的历史，只推送同一已核对的提交号。
-     有代码或其他文件待推送、或本地落后于远端时，页面会提示先手动同步仓库。
-18. **地点差异化配色**：每个定居/旅居地点分配互不相同的醒目颜色；地点选择 chips、
-    日历上已添加行程的日期、行程清单分组均按地点颜色标注，一目了然。
+## Features
 
-## 快速开始
+1. **Spendee-inspired light theme and two-level navigation.** The page uses a light blue-gray background, blue-gray text, white cards with subtle shadows, and dark green primary controls. The white global bar stays at the top of the viewport and adapts to the screen width. It contains the brand, **Budget** and **Dashboard**, month navigation, and **Data Management**. The contextual bar below places **Residence region** and **Include travel** on the left, the **Subscriptions**, **Budget Standards**, **Itinerary**, and **Results** tabs in the center, and **Default Standards** and **Update Budget** on the right. The fixed budget table displays read-only monthly subscription totals. Updating the budget needs no separate confirmation of the month's budget standards.
+2. **Subscriptions are the sole source of fixed budgets.** Subscriptions have their own section before Budget Standards, with side-by-side columns for CNY, HKD, and USD and an add button for each currency. Separate rounded cards let you delete an item or edit its name, monthly or annual billing interval, and amount for the current month. The column determines its currency. **Include by default** and **Include this month** are independent. Turning off the former permanently retires the item for all existing and newly created later months while preserving the current month and earlier months. The latter controls whether the item counts toward the current month's fixed budget.
 
-项目使用根目录下独立的 `.venv`。用 VS Code / Codex 打开 `每月预算.code-workspace` 时，
-工作区会默认选择这个环境；首次使用仍需按当前系统创建环境并安装依赖。
+   The subscription catalog in **Default Standards** defines long-term defaults and supplies initial values when there is no preceding monthly snapshot. Each card's **Budget Regions** menu lets you select Mainland China and Overseas separately. Existing cards default to both regions, and at least one must remain selected. An item restricted to one region appears and counts toward the fixed budget in that region alone.
+
+   The first time you open the dialog after upgrading, existing subscriptions from older months and their original inclusion settings are loaded into an unsaved draft. Saving makes them the official default catalog.
+
+   Each month saves its own subscription snapshot. New months use the catalog amounts for default items, while edits to one month's amount stay with that month. Permanent retirement updates existing months after the retirement month and records a marker that prevents the default catalog from reintroducing the same item ID. The retirement month and earlier months keep their snapshots.
+
+   Monthly items count at their entered amount and annual items at one twelfth of their entered amount. The CNY, HKD, and USD fixed budget totals are read-only. Legacy states without subscriptions can still be read. Add historical subscriptions manually month by month where needed, since old manual fixed and extra budgets remain separate from subscription records.
+3. **Travel toggle and location selection.** **Include travel** is off by default. When enabled, the travel location menu and the current month's **Travel Budget** section appear. That section shows only the selected travel locations. Select individual locations, select all, or clear the selection for a calculation. For example, selecting only Bangkok excludes travel costs for Shanghai and Taipei. Calculation results identify skipped travel itinerary entries. **Default Standards** remains available regardless of the toggle.
+4. **Add daily and travel budget standards.** If a month needs a residence or travel location absent from the defaults, select **Add Location** or **Add Travel Location** in the corresponding card and supply a name, currency code, and daily or one-time amount. The new location appears in the location chips, travel menu, calendar, and calculations. Standards added in the monthly tables are saved for that month. Add locations or currencies in **Default Standards**, then select **Save Defaults**, to use them as defaults. The usual Yahoo Finance symbol format is `<currency>CNY=X`.
+5. **Monthly standards and server default settings.**
+   - **Monthly budget standards.** The heading shows the selected month. Changes apply to that month and are saved to the complete entity in `data/months/YYYY-MM.json`. **Restore Defaults** replaces the month's values with the current defaults. **Restore Factory Defaults** deletes `data/defaults.json` and restores the factory values from `core/standards/builtin.py` while preserving the month's values.
+   - **Server default settings.** Open **Default Standards** on the right side of the contextual bar. The dialog has one section for daily and travel budget standards and one for subscriptions. The first section has an **Add Residence** button beside its heading. The subscription section shows default-enabled items in stable CNY, HKD, USD order and sets standard amounts for months you confirm adding later. **Save Defaults** writes to `data/defaults.json` for future months. **Discard Changes** clears the draft. Closing via ✕ or the overlay asks for confirmation if edits are pending.
+   - **Show All Travel Budgets** is off by default.
+     - When off, it shows all daily budgets and the travel locations in the current month's itinerary.
+     - When on, it shows all daily budgets and all travel locations.
+     - This is a display filter. It does not write files, change monthly values, or affect calculations.
+     - The dialog always shows its travel standards section, so you can edit default travel standards even when the monthly **Include travel** toggle is off.
+   - **Saving default settings leaves existing months intact.** Each saved month is a complete snapshot. New defaults apply to months confirmed later. To apply them to the current month, select **Restore Defaults** in the monthly standards view.
+6. **Differences from defaults.** Both views flag rows that differ from server defaults with a **Differs from default · Default N** mark. The dialog shows **Differs from saved default** and offers **Restore** to restore that value. The mark in the monthly table is informational.
+7. **Itinerary by location.** Select a residence or travel location and click two dates in the monthly calendar to set a date range. You can enter multiple ranges, input dates manually, and overlap ranges at the same location without double-counting. Itineraries are saved by month. When you switch to a month without saved data, the app asks whether to add its budget. Canceling keeps the original month selected and leaves the target month uncreated. Confirming creates the new month.
+8. **Dashboard.** This section contains **Annual Overview** and **Assets**. There is no monthly exchange rate chart or standalone monthly rates endpoint. Startup refresh and **Update Budget** fetch and cache the currencies required for the calculation. CNY uses the identity rate of 1. During the current month, all future days use the average daily rate from the start of the month through the current day. These estimates stay out of the disk cache so they cannot later be mistaken for observations.
+9. **Annual Overview.** The first dashboard section calculates annual budgets by year on the left and compares valid monthly totals in a line chart on the right. The scrollable, fixed-height time range menu lists all saved months and marks results as pending or stale where applicable. Hover over a chart point to see its month, total, region, and travel setting. These details are available in the chart tooltip.
+
+   Selecting a year loads average rates based on actual trading-day `Close` values from the start of that year through the cutoff date. Annual inputs show CNY, HKD, and USD. The app fetches annual rates and updates the annual budget at startup and when the year changes. **Update Annual Budget** lets you refresh manually. The cutoff is the previous calendar day for the current year and December 31 for past years. Annual inputs and results are saved independently by year and leave the monthly itinerary, standards, and results intact.
+
+   Changing annual amounts or the coverage period invalidates the old total immediately and saves the pending calculation status. Reopening keeps that status. When a forced refresh yields rates for only some currencies or fails outright, the page warns and retains the last complete, valid result. Editing monthly inputs keeps the old result available for reference, marks it as stale, and removes it from month comparison until recalculation.
+10. **Assets.** Demand deposits, time deposits, and investments use a three-column layout with uniform numbering and separate rounded cards, like subscriptions. The columns reflow on narrow screens. The containing column determines the asset category. Each card uses two rows for the item name and the amount and currency. The amount field is shorter and appears to the left of the currency. Location and purpose in older state are retained for compatibility and have no editable controls.
+
+    Two compact cards at the top show **Current Total** and its ratio to the baseline, and **Cash Ratio**, **Investment Ratio**, and **Deposit Ratio**, respectively. Room for future metrics is to the right of both cards. The deposit ratio is `(demand deposits + time deposits) ÷ current assets`. A stacked bar shows CNY, HKD, and USD in that order and updates as assets are edited.
+
+    Enter the asset baseline in CNY, HKD, and USD. The panel shows the combined baseline converted to CNY and compares it with the asset total using the same reference rates. Read-only HKD and USD rate cards remain compact on the right. CNY is fixed at 1. HKD and USD use the arithmetic mean of Yahoo Finance trading-day `Close` values in the last 365 completed calendar days through the previous day. The app displays the observation count and cutoff date and supports manual refresh. If a foreign rate is missing, the app shows the known amount and marks the missing rate. Historical manual rates are excluded from new conversions.
+11. **Results.** Below the total, two detail tables show the full-width **Daily Budget Details** (local daily amount, days, local total, and CNY amount) and **Fixed Budget Details** (monthly subscription equivalents and one-time travel charges). Each card shows its subtotal beside the heading. The **Variable** and **Fixed** figures at the top sum to the monthly total. Extra budget information from old results is shown only as stale historical information.
+
+    Amount columns contain numbers, with currencies in a separate column. Residence regions display as **Mainland China** and **Overseas**. At widths of 980 px or less, the layout becomes single-column. Overflowing tables scroll horizontally inside their cards.
+12. **Autosave and recovery.** Monthly itineraries, options, standards, subscriptions, and results are written to separate `data/months/YYYY-MM.json` files. Annual data, assets, and the last selected month are saved in `data/global.json`. Default budgets and subscriptions are saved in `data/defaults.json`. Monthly rates are cached in `data/rates/`. Raw annual and asset rate observations stay out of disk storage, and browser localStorage serves as a local cache. Sync the repository's `data/` directory to move your records to another computer or browser.
+
+    Closing a page performs a final save. By default, the server waits two seconds for a refresh before stopping and releasing the port. If a browser such as Safari omits the close event, the server stops after roughly five minutes of lost contact with the tab, allowing for background throttling.
+
+    Each tab keeps its own draft for changes not yet written to the server. On reopening, you can review each draft's date, month, and year. Canceling preserves the draft. Recovering a new-format draft updates the edited years or asset portfolios. For old-format drafts, the app shows the scope of the whole-group replacement.
+
+    The app reopens at the last selected month and loads saved data. It then refreshes the annual budget and, if the selected month already has an itinerary, the monthly budget. Both can still be refreshed manually, and automatic refresh leaves the current tab selected. Switching months also switches the saved itinerary, budget standards, subscriptions, result, residence region, and travel checkbox. A new month requires confirmation before creation.
+13. **Latest complete backup and explicit restore.** When the last page closes, the server stops normally via Ctrl+C, all data is cleared, or v1 migration runs, the app first publishes a new snapshot under `backups/`, for example `2026-11-01_14-15-16.123_UTC+0800_run-01234567/`.
+
+    Each v2 snapshot copies `data/global.json`, the existing `data/months/*.json` files, and `data/defaults.json` when present. Before publishing, the app checks each file's JSON, recoverable data structure, and SHA-256. It records file sizes, identities, and timestamps in the manifest and writes `manifest.sha256` for cleanup checks. Reproducible `data/rates/` is excluded. Once the new snapshot passes full verification, stable operation removes other recognized snapshots and keeps the latest one. Migration or restore may protect multiple snapshots temporarily. The app retains directories if an older snapshot lacks publication verification, file identities or timestamps change, or the directory contains extra files or links. It reports that these directories need attention. Older v2 snapshots remain available for restore and their SHA-256 is checked again against the contents. Git ignores `backups/`.
+
+    **Data Management** lists snapshots from `manifest.json` and file metadata. It reads only the chosen payload after you explicitly confirm a v2 restore. It checks the JSON, sizes, and SHA-256, verifies the current raw-byte token, and backs up valid current data first. If current JSON is corrupt, its raw bytes go to `data/legacy/recovery-*`.
+
+    A v1 migration protects the pre-migration v1 snapshot and a recoverable post-migration v2 checkpoint until commit, then retains the v2 checkpoint. A successful restore publishes a new complete snapshot of the restored data before retiring the source and pre-restore snapshots. Clearing data does not create an incomplete defaults-only backup on shutdown. Old restored results are marked for recalculation. If backup fails during automatic shutdown, the server keeps running. Finder and similar system files in the month directory do not interfere with regular backups. Before clearing, the page asks you to move any extra files out for safekeeping.
+14. **Automatic server shutdown after closing pages.** When the last browser page closes, the app writes that tab's unsaved v2 month and global entities to their authoritative files. The process exits and releases the port after successful saving and backup. If any tab reports a write failure or oversized payload, a normal close from another tab keeps the server running until the draft has been recovered and synced.
+
+    The page renews its server lease every five seconds. If Safari fails to deliver `pagehide` or `sendBeacon`, the disconnected lease is removed after roughly five minutes and triggers shutdown. If the final state exceeds the browser's keepalive limit, the page only sends a small unregister request and retains its local mirror. The server stays running to protect the unsent data. Entering the back-forward cache leaves the tab registered. Normal refresh and multiple tabs register according to their own lifecycles. A heartbeat only renews an already registered tab. A heartbeat arriving after unregistering cannot recreate the lease. A live page can explicitly register again if its first registration was lost.
+
+    Changes from different tabs merge by month or year. If multiple tabs edit the same key, a stale-base write is rejected. The page refreshes its comparison baseline and retains the local edits for retry. If an ordinary save has reached disk but the response is still in flight, a close-time replay with **the same content and an old revision** succeeds idempotently. The app also retries once after a short delay following an initial save failure or conflict. A stale write with different content remains in conflict and keeps the server running. Use `--no-autoshutdown` to disable automatic shutdown.
+15. **Yahoo data source check.** Opening the app checks whether exchange rate downloads from Yahoo Finance are available. The probe passes the required `as_of` date to the core layer and sets a separate page wait limit. The outer caller may be unable to cancel cookie or crumb requests or fallback threads already started in yfinance, so a timeout only means the probe did not finish. Errors retain the failure types for the primary download and `Ticker.history` to help distinguish TLS errors, rate limits, and empty data.
+
+    When Python UTF-8 mode on Windows encounters an installation path with Chinese characters, the app makes the same CA content available to libcurl under an ASCII path in the system temporary directory. TLS verification stays enabled. The page reports Yahoo request failures without diagnosing a local network or VPN issue, and the banner lets you recheck. It also shows the banner when a calculation or rate fetch fails.
+16. **Exchange rate cache.** Rates downloaded during a monthly calculation are saved on the server in `data/rates/YYYY-MM.json`. Revisiting the month checks the in-memory cache first, then disk, then Yahoo Finance. A budget calculation fetches rates as needed. The frontend offers no separate monthly rate retrieval or display. New disk cache files are checked for valid values on every calendar day from the start of the month through the expected cutoff date. Missing interior dates and invalid values cause a cache miss and fresh download. Annual and trailing 365-day asset `Close` data have their own in-process caches and stay out of the monthly disk cache.
+17. **Data Management and remote backup.** The **Data Management** dialog in the global bar lists asset portfolios, annual inputs and results, saved subscriptions, itineraries, budget standard changes and results for each month, rate caches, and immutable backups. It supports **deleting by month**, **restoring the full database**, **clearing all saved data**, and **saving and uploading budget data**.
+
+    Uploads require the user to click Upload and confirm that specific operation. The request carries an explicit confirmation flag. The app first flushes pending saves. Upload scope is `data/global.json`, `data/months/YYYY-MM.json`, `data/defaults.json`, and the deletion of the v1 `data/app-state.json`. In-app upload commits exclude `data/rates/` and `data/legacy/`.
+
+    Upload requires a configured Git remote, authentication, and a corresponding remote branch. The app checks every unpushed commit and pushes the same verified commit ID. If code or other unrelated files are pending push, or the local branch is behind, the page asks you to sync the repository manually first.
+18. **Distinct location colors.** Each residence and travel location has a distinct color on its location chip, dates in the calendar, and itinerary group.
+
+## Quick Start
+
+The `EN` branch provides English app copy and documentation. Clone it with the following command.
+
+```bash
+git clone --branch EN https://github.com/littleexplorer2/Monthly_budget_calculation.git
+cd Monthly_budget_calculation
+```
+
+This branch inherits the budget snapshots already tracked in the public repository. Persisted labels and records remain as saved, and the data contract is unchanged. If you're switching an existing checkout to `EN`, preserve any local data edits before switching branches.
+
+Use a separate `.venv` in the project root. Open `Monthly Budget.code-workspace` in VS Code or Codex. The workspace is configured to use that environment. Create the virtual environment and install dependencies the first time you run the app.
 
 ```powershell
-# Windows PowerShell（Python 3.10+）
+# Windows PowerShell (Python 3.10+)
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python main_requirement.py
@@ -187,244 +120,175 @@ python main_web.py
 ```
 
 ```bash
-# macOS / Linux（Python 3.10+）
+# macOS / Linux (Python 3.10+)
 python3 -m venv .venv
 source .venv/bin/activate
 python main_requirement.py
 python main_web.py
 ```
 
-启动后会自动打开浏览器，默认地址为 <http://127.0.0.1:8123>。
+At startup the app opens your browser at <http://127.0.0.1:8123> by default.
 
-`main_requirement.py` 会使用当前虚拟环境的 Python 解释器，将
-`requirements.txt` 中带兼容上限的全部依赖安装到该环境；脚本不会无条件升级已满足约束的版本。后续依赖清单有变化时，
-重新运行此脚本即可。
+`main_requirement.py` uses the active virtual environment's Python interpreter to install the dependencies in `requirements.txt`, including compatibility ceilings. Already installed versions that satisfy the constraints can remain in place. Rerun the script when the dependency list changes.
 
-启动入口会在显示“已启动”或打开浏览器前先检查监听端口；端口已被旧服务占用时直接给出错误，不创建误导性的
-退出备份，也不会打开一个连接到其它进程的页面。直接使用 ASGI 入口 `main_web:app` 时，服务生命周期同样在接受请求前检查迁移，正常停止时建立备份。
+The startup entry point checks the port before reporting success or opening the browser. If another process occupies the port, startup reports an error and skips opening the browser and creating an exit backup. When launched directly through `main_web:app`, the ASGI lifecycle also checks for migration before accepting requests and creates a backup on normal shutdown.
 
 ```bash
-
-# 可选参数
-python main_web.py --port 9000            # 自定义端口
-python main_web.py --no-open              # 启动后不自动打开浏览器
-python main_web.py --no-autoshutdown      # 关闭页面时不自动停止服务（常驻，需手动 Ctrl+C）
-python main_web.py --autoshutdown-grace 5   # 关闭页面后延迟停止（秒；默认 2，允许刷新重新注册）
+# Optional arguments
+python main_web.py --port 9000            # Set a custom port
+python main_web.py --no-open              # Skip opening the browser at startup
+python main_web.py --no-autoshutdown      # Keep the server running after the browser closes. Stop it with Ctrl+C.
+python main_web.py --autoshutdown-grace 5   # Wait this many seconds after closing. Defaults to 2 to allow refresh and registration.
 ```
 
-换电脑使用：先 `git pull` 取得最新预算数据，再启动程序。行程、内地/境外、旅居勾选、
-每月标准修改和月度结果以 `data/months/*.json` 为准，全年金额、全年结果和资产以 `data/global.json` 为准；打开页面**不会**用空的浏览器
-缓存（默认「内地」）覆盖仓库里已保存的境外选项。改完数据后可在「数据管理」点击
-「保存并上传预算数据」。手动使用 Git 时，按具体文件名暂存需要同步的预算，并在提交前用 `git diff --cached --name-only` 核对范围。
+On another computer, run `git pull` before starting the app to fetch the latest saved budget data. The authoritative source for itineraries, residence regions, the travel checkbox, monthly standards changes, and monthly results is `data/months/*.json`. Annual amounts, annual results, and assets come from `data/global.json`. On opening the page, authoritative settings take precedence over an empty browser cache, including an existing Overseas setting. After editing, you can select **Save and Upload Budget Data** in **Data Management**. For manual Git sync, stage the intended budget files by name and check the scope with `git diff --cached --name-only` before committing.
 
-其它电脑 `git pull` 后即可读到完整预算与行程数据；月度汇率缓存会在计算时按需重新拉取，不需要跨设备同步。
+Other computers can then read the synced budget and itinerary data with `git pull`. Monthly exchange rate caches rebuild as needed during calculations.
 
-## 测试
+## Tests
 
-推荐使用项目虚拟环境中的 Python 运行隔离检查（需 Node.js 18+）：
+Run the isolated checks with Python from the project's virtual environment. Node.js 18 or later is required.
 
 ```bash
 python tests/run_checks.py
-# 可用真实浏览器时，同时检查桌面与手机布局
+# If a real browser is installed, check desktop and narrow layouts too.
 python tests/run_checks.py --browser
 ```
 
-Windows 可直接使用 `.venv/Scripts/python.exe tests/run_checks.py`。运行器在项目内
-`.scratch/` 创建临时源码副本，**不复制真实 `data/`**；测试中的状态写入、默认值恢复、
-删除和模拟 Git 上传都发生在该副本或其临时目录内，完成后自动清理。
-它会执行 Python 编译、全部 `test_*.py`、所有自有前端模块的语法检查，并逐个运行
-`tests/*.test.js`，其中包含架构门禁和原有月度、年度、默认值及持久化回归。
-`--browser` 使用独立临时浏览器配置和固定 API 夹具，不访问真实 Yahoo 行情；
-浏览器不可用时会明确显示跳过，不能视为真实浏览器验证通过。
+On Windows you can also run `.venv/Scripts/python.exe tests/run_checks.py`. The runner creates a temporary source copy under `.scratch/` **without the real `data/` directory**. State writes, resetting defaults, deletions, and simulated Git uploads use this copy or its temporary directories. The runner cleans it up afterwards.
 
-针对性检查的命令和只读数据边界见 `AGENTS.md`。前端 DOM 测试使用
-`tests/helpers/dom-stub.js` 和 `frontend-loader.js`，按生产 HTML 加载实际模块，
-不需要 jsdom 或构建工具。真实浏览器探针只回收自己启动的进程。
+The runner compiles Python, runs every `test_*.py` file, checks all first-party frontend JavaScript syntax, and runs each `tests/*.test.js` file individually, including the architecture checks and monthly, annual, defaults, and persistence regressions. `--browser` uses a separate temporary browser profile and fixed API fixtures. It never fetches live Yahoo data. If a browser is unavailable, the runner explicitly marks the browser check as skipped.
 
-## 目录结构
+See `AGENTS.md` for targeted commands and the read-only data boundary. DOM tests use `tests/helpers/dom-stub.js` and `frontend-loader.js` to load production modules in HTML order without jsdom or a build tool. The browser probe cleans up only the processes it starts.
+
+## Directory Structure
 
 ```text
-每月预算/
-├── AGENTS.md             # 三层模块职责、调用边界与验证规则
-├── VALIDATION.md         # 验证证据和环境限制
-├── main_requirement.py   # 依赖安装入口
-├── main_web.py           # 保留原启动命令及 ASGI app 导出
-├── functions.py          # 旧 Python 公开接口的兼容转发
-├── core/                 # 底层：各目录通过 __init__.py 公开接口
-│   ├── standards/        # 出厂配置与纯标准解析
-│   ├── budget/           # 月度、年度预算公式
-│   ├── rates/            # 行情规范化、下载和进程缓存
-│   └── storage/          # JSON 读取及原子写
-├── application/          # 应用层：各目录通过 __init__.py 公开接口
-│   ├── config/           # 项目路径
-│   ├── contracts/        # 请求模型、错误和日期边界
-│   ├── defaults/         # 用户默认标准持久化
-│   ├── metadata/         # 元数据及默认值操作用例
-│   ├── rates/            # 汇率用例与磁盘缓存
-│   ├── budget/           # 月度、年度及旧调用方式的编排
-│   ├── state/            # 服务端唯一状态持久化管线
-│   ├── backups/          # 完整快照发布、恢复验真及单份保留
-│   ├── repository/       # 数据上传用例
-│   ├── lifecycle/        # 标签页租约与退出协调
-│   ├── api/              # HTTP 路由和静态服务装配
-│   └── startup/          # 启动参数和本机服务启动
-├── web/                  # 前端：每个功能目录以 index.js 提供隔离工厂
-│   ├── index.html        # 按顺序加载模块
-│   ├── js/app.js         # 唯一组装和启动入口
-│   ├── state/            # 唯一界面状态
-│   ├── persistence/      # 唯一保存队列与缓存镜像
-│   ├── http/             # HTTP 客户端
-│   ├── shared/           # 通用格式及 DOM 辅助
-│   ├── feedback/         # 操作提示
-│   ├── locations/        # 地点和币种展示查询
-│   ├── standards/        # 标准快照
-│   ├── standards-editor/ # 标准编辑与默认值操作
-│   ├── standards-view/   # 标准视图
-│   ├── subscriptions/    # 订阅逐月快照及固定预算月均汇总
-│   ├── itinerary/        # 行程数据
-│   ├── calendar/         # 月历视图
-│   ├── travel/           # 旅居选择
-│   ├── monthly/          # 月度计算
-│   ├── results/          # 结果明细
-│   ├── annual/           # 年度预算
-│   ├── analysis/         # 月份比较
-│   ├── assets/           # 资产条目、最近一年参考汇率及汇总
-│   ├── navigation/       # 全局主分区与预算/统计子页签导航
-│   ├── data/             # 数据管理界面
-│   ├── network/          # 网络提示
-│   ├── lifecycle/        # 标签页心跳
-│   ├── shell/            # 页面事件及初始化
-│   ├── css/              # 共享样式
-│   └── vendor/           # 第三方资源
-├── data/                 # 真实用户数据，不是测试夹具
-│   ├── global.json       # 年度、资产及最后选择月份；v2 完成标记
-│   ├── months/           # YYYY-MM.json 完整月份实体
-│   ├── defaults.json     # 用户默认预算与默认订阅目录
-│   ├── rates/            # 月度汇率磁盘缓存
-│   └── legacy/           # 本机 v1 迁移证据与损坏状态恢复前归档，不上传
-├── backups/              # 运行时生成；不参与计算、不提交 Git、稳定状态只保留最新完整快照
-├── tests/                # 架构、调用链、计算、状态和界面回归
-│   ├── architecture/     # 可执行模块清单和依赖检查
-│   ├── helpers/          # 生产前端加载器、DOM 桩、浏览器探针
-│   └── run_checks.py     # 隔离副本检查入口
+Monthly_budget_calculation/
+├── AGENTS.md             # Module ownership, dependency boundaries, and testing rules
+├── VALIDATION.md         # Verification evidence and environment limits
+├── main_requirement.py   # Dependency installation entry point
+├── main_web.py           # Existing startup command and ASGI app export
+├── functions.py          # Compatibility forwarding for the legacy Python public API
+├── core/                 # Core layer with public interfaces in each __init__.py
+│   ├── standards/        # Factory configuration and pure standards parsing
+│   ├── budget/           # Monthly and annual budget formulas
+│   ├── rates/            # Market data normalization, downloading, and process cache
+│   └── storage/          # JSON reads and atomic writes
+├── application/          # Application layer with public interfaces in each __init__.py
+│   ├── config/           # Project paths
+│   ├── contracts/        # Request models, errors, and date boundaries
+│   ├── defaults/         # User default standards persistence
+│   ├── metadata/         # Metadata and default settings use cases
+│   ├── rates/            # Exchange rate use cases and disk cache
+│   ├── budget/           # Monthly, annual, and legacy call orchestration
+│   ├── state/            # Sole server-side state persistence pipeline
+│   ├── backups/          # Complete snapshots, restore verification, and retention
+│   ├── repository/       # Data upload use case
+│   ├── lifecycle/        # Tab leases and shutdown coordination
+│   ├── api/              # HTTP routes and static serving
+│   └── startup/          # Arguments and local server startup
+├── web/                  # Frontend with an isolated factory in each module's index.js
+│   ├── index.html        # Loads modules in order
+│   ├── js/app.js         # Sole assembly and startup entry point
+│   ├── state/            # Sole source of UI state
+│   ├── persistence/      # Sole save queue and cache mirror
+│   ├── http/             # HTTP client
+│   ├── shared/           # Common formatting and DOM helpers
+│   ├── feedback/         # Operation messages
+│   ├── locations/        # Location and currency display lookup
+│   ├── standards/        # Budget standards snapshots
+│   ├── standards-editor/ # Standards editing and default settings operations
+│   ├── standards-view/   # Standards view
+│   ├── subscriptions/    # Monthly snapshots and fixed budget subscription totals
+│   ├── itinerary/        # Itinerary data
+│   ├── calendar/         # Monthly calendar view
+│   ├── travel/           # Travel selection
+│   ├── monthly/          # Monthly calculations
+│   ├── results/          # Result details
+│   ├── annual/           # Annual budget
+│   ├── analysis/         # Month comparison
+│   ├── assets/           # Assets, one-year reference exchange rates, and totals
+│   ├── navigation/       # Global navigation and tabs in Budget and Dashboard
+│   ├── data/             # Data Management UI
+│   ├── network/          # Network messages
+│   ├── lifecycle/        # Tab heartbeat
+│   ├── shell/            # Page events and initialization
+│   ├── css/              # Shared styles
+│   └── vendor/           # Third-party resources
+├── data/                 # Real user data, kept separate from test fixtures
+│   ├── global.json       # Annual, asset, and last month selection state and v2 marker
+│   ├── months/           # Complete YYYY-MM.json monthly entities
+│   ├── defaults.json     # User budget defaults and default subscription catalog
+│   ├── rates/            # Monthly rates disk cache
+│   └── legacy/           # Local v1 migration evidence and pre-restore archives of corrupt state
+├── backups/              # Local runtime backups, with only the latest complete snapshot retained in stable operation
+├── tests/                # Architecture, call chains, calculation, state, and UI regressions
+│   ├── architecture/     # Executable module manifests and dependency checks
+│   ├── helpers/          # Production frontend loader, DOM stubs, and browser probe
+│   └── run_checks.py     # Isolated verification entry point
 └── requirements.txt
 ```
 
-调用方向为浏览器前端 → HTTP → 应用用例 → 底层公开接口。
-应用层负责 I/O 编排，底层预算计算只接受明确的标准和汇率输入；模块职责和依赖规则
-以 `AGENTS.md` 为准，自动化门禁阻止反向导入、跨模块访问实现文件和 Python 静态环。
-页面工厂通过声明的依赖接口互相调用，所有模块装配完成后才启动事件与心跳。
-现有启动参数和页面入口保持兼容；旧用户 JSON 只在启动时执行一次 v1 → v2 迁移，迁移完成后不再作为运行时输入。
-已删除的独立月度汇率接口不再提供，调用方通过 `POST /api/months/{month}/calculate` 计算并保存指定月份。
+Calls flow from the browser frontend over HTTP to application use cases and then to core public interfaces. The application layer coordinates I/O, and core budget functions consume explicit budget standards and exchange rates. `AGENTS.md` defines module responsibilities and dependency rules. Automated checks reject reverse imports, access to another module's implementation files, and static Python dependency cycles.
 
-## 接口一览
+Frontend factories call each other through declared interfaces and start events and heartbeats after all modules are assembled. Existing startup arguments and page entry points remain compatible. The app migrates legacy user JSON from v1 to v2 once at startup and then uses v2 as its runtime input. Use `POST /api/months/{month}/calculate` to calculate and save a month. The former standalone monthly exchange rate endpoint has been removed.
 
-| 接口 | 说明 |
+## API Reference
+
+| Endpoint | Description |
 | --- | --- |
-| `GET /api/meta` | 返回当前生效的默认预算、默认订阅目录、地点、区域、币种元数据及 `defaults_revision` |
-| `GET /api/months` | 返回所有有效月份实体及逐文件损坏错误；单个损坏月份不会隐藏其它月份 |
-| `GET /api/months/{month}` | 只读一个月份；不存在返回 404，绝不因读取而创建 |
-| `POST /api/months/{month}/ensure` | 用户确认后唯一的新建入口；接收当前 `defaults_revision`，从同一默认快照建立完整月份；未来月份拒绝创建 |
-| `PUT /api/months/{month}` | 提交 `base_revision` 及完整的 `itinerary/options/standards/subscriptions/result`。新计算结果由 calculate 发布，过期修订且内容不同返回 `409 STATE_CONFLICT` |
-| `DELETE /api/months/{month}` | 带 `base_revision` 原子删除月份文件；普通读取、切换和保存不能让它复活 |
-| `POST /api/months/{month}/calculate` | 以已落盘月份实体和 `base_revision` 为唯一输入计算并 CAS 保存结果；CNY 恒为 1，月首行情回退会返回来源警告 |
-| `GET /api/global` / `PUT /api/global` | 读取或按修订号提交完整的 `annualBudgetsByYear/annualResultsByYear/assetPortfoliosById`。服务端核对金额与结果明细，失配的年份标为待重算 |
-| `PUT /api/global/selection` | 单独保存最后选择月份；它是后写覆盖的界面偏好，不推进业务 revision |
-| `POST /api/state/clear` | 显式确认并提交全局、月份的修订号后清空预算，返回新的 `globalRevision` 供后续保存使用。空库也可确认清空 |
-| `GET /api/backups` | 只读清单元数据，返回最新 v2 恢复点、异常目录、单份保留状态及覆盖当前原始字节的 CAS 令牌；不读取历史 payload |
-| `POST /api/backups/restore` | 显式确认后校验快照清单/SHA-256 与当前令牌，保护恢复源和当前有效数据，原子发布 v2 状态并以恢复后的新快照完成单份保留 |
-| `POST /api/defaults` | 接收完整预算标准、默认订阅目录及 `base_revision`，写入 `data/defaults.json`；版本过期返回 `409 DEFAULTS_CONFLICT` |
-| `POST /api/defaults/reset` | 接收 `base_revision`，删除已保存默认标准并恢复出厂值；版本过期返回 `409 DEFAULTS_CONFLICT` |
-| `GET /api/annual-rates?year=&currencies=` | 返回年初至截至日的实际交易日 `Close` 平均值、样本数、覆盖日期和逐币种错误；`refresh=true` 跳过年度进程内缓存 |
-| `GET /api/asset-rates?currencies=HKD,USD` | 返回截至上一自然日最近 365 个已完成自然日内的实际交易日 `Close` 平均值、样本数与覆盖日期；`refresh=true` 强制刷新进程内缓存 |
-| `POST /api/annual-budget` | 接收 `{year, amounts}`，支持 CNY、HKD、USD，按实际 `Close` 年平均汇率返回逐币种人民币金额与合计。只为正额外币获取行情 |
-| `GET /api/network-check` | 检测 Yahoo Finance 连通性（页面打开时自动调用） |
-| `POST /api/tabs/register` / `heartbeat` / `unregister` | 浏览器标签页注册、仅对已注册 ID 续期及注销；心跳返回 `registered`，页面可在首次注册丢失时补注册，已注销 ID 不会被迟到心跳复活 |
-| `GET /api/data/rates` | 列出磁盘上已保存的汇率月份 |
-| `POST /api/data/rates/delete` | 删除指定月份的汇率缓存（先全量校验再执行） |
-| `POST /api/data/upload` | 仅接受用户当次明确确认的 `{user_confirmed: true}`；提交 `global.json`、`months/`、`defaults.json` 及 v1 文件删除并推送当前分支，不提交缓存/本机归档 |
-| `GET /api/health` | 健康检查 |
+| `GET /api/meta` | Returns effective budget defaults, the default subscription catalog, location, region, and currency metadata, and `defaults_revision`. |
+| `GET /api/months` | Returns all valid monthly entities and per-file corruption errors. Other months remain accessible when one month is corrupt. |
+| `GET /api/months/{month}` | Reads one month and returns 404 when it does not exist. Reads never create a month. |
+| `POST /api/months/{month}/ensure` | Sole creation endpoint, used after user confirmation. Takes the current `defaults_revision` and creates a complete month from that defaults snapshot. Rejects future months. |
+| `PUT /api/months/{month}` | Takes `base_revision` and the complete `itinerary/options/standards/subscriptions/result` entity. The calculate endpoint publishes new results. A stale revision with different content returns `409 STATE_CONFLICT`. |
+| `DELETE /api/months/{month}` | Takes `base_revision` and atomically deletes the monthly file. Normal reads, month switches, and saves cannot recreate it. |
+| `POST /api/months/{month}/calculate` | Uses the saved monthly entity and `base_revision` as the sole inputs. Calculates and saves the result via compare-and-swap (CAS). CNY is fixed at 1, and the response reports any first-day rate fallback. |
+| `GET /api/global` / `PUT /api/global` | Reads or submits the full `annualBudgetsByYear/annualResultsByYear/assetPortfoliosById` by revision. The server checks amounts against result details and marks mismatched years for recalculation. |
+| `PUT /api/global/selection` | Saves the last selected month separately. This last-write-wins UI preference leaves the business revision unchanged. |
+| `POST /api/state/clear` | Clears budget data after explicit confirmation and submission of global and monthly revisions. Returns the new `globalRevision` for later saves. You can confirm clearing an already empty store. |
+| `GET /api/backups` | Reads manifest metadata. Returns the latest v2 restore point, irregular directories, single-snapshot retention status, and a CAS token covering the current raw bytes. Leaves historical payloads unread. |
+| `POST /api/backups/restore` | After explicit confirmation, validates the snapshot manifest and SHA-256 and the current token, protects the source snapshot and valid current data, and publishes the restored v2 state atomically. A new snapshot of the restored data becomes the retained snapshot. |
+| `POST /api/defaults` | Takes the complete budget standards, default subscription catalog, and `base_revision` and writes `data/defaults.json`. A stale revision returns `409 DEFAULTS_CONFLICT`. |
+| `POST /api/defaults/reset` | Takes `base_revision`, removes saved defaults, and restores factory values. A stale revision returns `409 DEFAULTS_CONFLICT`. |
+| `GET /api/annual-rates?year=&currencies=` | Returns average actual trading-day `Close` values from January 1 through the cutoff, observation counts, coverage dates, and per-currency errors. `refresh=true` bypasses the annual in-memory cache. |
+| `GET /api/asset-rates?currencies=HKD,USD` | Returns average actual trading-day `Close` values, observation counts, and coverage dates for the last 365 completed calendar days through the previous day. `refresh=true` bypasses the in-memory cache. |
+| `POST /api/annual-budget` | Takes `{year, amounts}` for CNY, HKD, and USD and returns amounts converted to CNY at the actual annual average `Close` plus the total. Fetches rates only for positive foreign currency amounts. |
+| `GET /api/network-check` | Checks Yahoo Finance connectivity automatically when the page opens. |
+| `POST /api/tabs/register` / `heartbeat` / `unregister` | Registers and unregisters browser tabs and renews registered IDs. Heartbeat returns `registered`. A page can register again if the first request was lost. A late heartbeat cannot recreate an unregistered ID. |
+| `GET /api/data/rates` | Lists months with exchange rates saved on disk. |
+| `POST /api/data/rates/delete` | Validates all requested months before deleting their cached exchange rates. |
+| `POST /api/data/upload` | Requires `{user_confirmed: true}` for the current request. Commits `global.json`, `months/`, `defaults.json`, and removal of the v1 file, then pushes the current branch. Caches and local archives are excluded. |
+| `GET /api/health` | Health check. |
 
-每个 `data/months/YYYY-MM.json` 都包含 `month`、`createdAt`、`createdFrom.defaultsRevision`、单调
-`revision`、行程、选项、每日/旅居标准快照、订阅快照和紧凑结果。固定预算不在标准中维护第二份金额：服务端在计算时
-只从该月已保存订阅按区域派生 CNY/HKD/USD 月均额，因此删除 `defaults.json` 后仍能重放月份输入。
-任何行程、选项、标准或订阅修改都会把保留的旧结果标成待重算；计算结果记录输入 revision。
+Every `data/months/YYYY-MM.json` contains `month`, `createdAt`, `createdFrom.defaultsRevision`, a monotonically increasing `revision`, the itinerary, options, a daily and travel standards snapshot, a subscription snapshot, and a compact result. The server derives fixed monthly CNY, HKD, and USD equivalents by region from saved subscriptions at calculation time. This lets the app replay monthly inputs after removal of `defaults.json` without a second copy of the fixed amounts. Itinerary, option, standard, and subscription changes mark the previous result pending recalculation. Results record their input revision.
 
-`data/global.json` 保存 `annualBudgetsByYear`、`annualResultsByYear`、`assetPortfoliosById` 与最后选择月份。
-全年新计算只读取 CNY、HKD、USD；原始年度/资产行情和月度 `rates` / `rates_dict` 都不会写入权威状态。
-订阅 `retiredIds` 作为只向后累计的永久取消墓碑；`appliesTo: {Mainland, Overseas}` 至少选择一个区域。
-旧数值型资产 `calculationBase` 在一次性迁移中单向规范为纯 CNY，旧手工参考汇率只保留追溯、不参与新换算。
+`data/global.json` stores `annualBudgetsByYear`, `annualResultsByYear`, `assetPortfoliosById`, and the last selected month. New annual calculations read CNY, HKD, and USD. Raw annual and asset rate observations and monthly `rates` and `rates_dict` stay out of authoritative state. Subscription `retiredIds` accumulate in later months as permanent retirement tombstones. `appliesTo: {Mainland, Overseas}` requires at least one applicable region. The one-time migration normalizes legacy numeric asset `calculationBase` to a CNY-only baseline. Legacy manual reference rates are retained for historical reference and excluded from new conversions.
 
-## 设计与工程说明
+Monthly and annual result payloads retain the original Chinese summary keys, and monthly detail records retain the existing type identifiers. The English UI translates their built-in display labels. User-authored labels display as saved.
 
-- **单一计算层**：月度 `calculate_travel_budget` 与年度 `calculate_annual_budget` 位于 `core/budget/`。
-  `application/budget/` 负责请求用例、标准快照、行程展开和汇率获取，不复制公式；底层计算
-  不读取默认值文件，也不主动下载汇率。`core/standards/` 负责标准解析；`application/defaults/`
-  管理 `data/defaults.json`，不改写出厂配置。
-  外部旧代码仍可通过 `functions.py` 调用原公开函数，新功能应使用所属模块的公开入口。
-- **年度管线独立**：年度下载器只提取实际交易日 `Close`，不调用月度 `(Open + Close) / 2`
-  与日历日填充逻辑；年度行情使用独立进程内缓存，不写入 `data/rates/`。年度输入和紧凑结果
-  分别写入 `global.json` 的 `annualBudgetsByYear` / `annualResultsByYear`，原始行情序列不进入应用状态。
-- **资产参考汇率独立区间**：资产管理复用实际交易日 `Close` 下载与校验基础设施，但区间固定为
-  截至上一自然日最近 365 个已完成自然日，不复用全年预算的年初至今区间。前端只消费应用层汇率接口；
-  旧状态中的手填汇率字段原样保留但不进入换算。
-- **订阅固定预算单一来源**：月份实体保存完整订阅快照；服务端计算用例按内地/海外适用范围筛选勾选项目，
-  在同一次请求中派生两个区域各自的 CNY / HKD / USD 月均 `fixed`，再显式传给底层公式。
-  月份标准只保存每日与旅居标准，不保存第二份派生 `fixed` 或旧 `extra`。
-  服务端建立新月份时从默认目录恢复标准金额。首次建月前的浏览器草稿仅保存本页编辑的订阅，建立后按项目 ID 合并。永久取消通过后续月份 `retiredIds` 墓碑阻止同 ID 复活，
-  同时保留取消月及更早月份的完整项目快照。
-  结果页只展示每日预算与固定预算两张卡片。底层仍兼容读取旧结果中的 `extra_details`，但前端只把它标作
-  过期追溯信息，不再提供编辑入口或新计算来源。
-- **默认配置与当月解耦**：预算标准页的当月表格只写该月 `data/months/YYYY-MM.json`；
-  独立顶层弹窗中的预算金额标准与默认订阅目录只写 `data/defaults.json`；打开弹窗不会把当月临时地点或币种
-  隐式提升为默认值。保存默认配置**不会读取或写入任何已有月份**；当月要改用新默认值需显式点「恢复默认」。
-  当月与默认配置使用各自事件边界，两侧互不影响。
-- **跨设备数据**：各月实体保存在 `data/months/`，资产与全年状态在 `data/global.json`，默认标准在
-  `data/defaults.json`，汇率缓存位于 `data/rates/`。磁盘写入对 Windows 与 macOS
-  （含 iCloud、OneDrive）使用唯一临时文件 + 完整写入 + fsync + replace；原子替换失败时保留旧文件并报错，
-  绝不退化为直接覆盖。
-  浏览器 localStorage 只作缓存；若服务器故障期间产生未同步修改，下次读取服务器成功后会明确询问是否恢复并重新同步。
-  无法读取状态时，编辑仅进入浏览器草稿。月份采用整实体 revision CAS，修订号是服务器返回的比较令牌；
-  同月冲突返回 `409 STATE_CONFLICT`，页面按字段做三方合并并只自动重试无重叠修改，不同月份互不阻塞。
-  全局年度和资产数据按年份、组合标识分别合并。相同字段发生分歧时保留本机编辑供核对。月份游标独立保存。
-  默认标准也通过 `defaults_revision` 做整份快照的乐观并发校验，避免另一标签页的保存或恢复被覆盖。
-- **一次性 v1 → v2 迁移**：启动时若仅有 `data/app-state.json`，先拒绝未知版本、错误版本类型和未知顶层字段，并严格校验全部月份与行程归属，
-  建立不可变备份，在 staging 中生成所有月份和全局文档并逐个回读；`global.json` 最后发布为完成标记，随后建立可恢复
-  的 v2 检查点。原 v1 的 BOM、换行及其它字节原样移入 `data/legacy/`，逐月迁移报告同步保存。若残留 v1 与已发布 v2
-  共存，只有确定性重建后逐文档完全一致才继续归档，否则保留双方并中止；归档前待完成证据可在进程中断后补齐报告。
-  如果已有月份 JSON，却同时缺少 `global.json` 与 v1 源文件，启动会停止并保留现场。先复制整个 `data/`，再从完整备份恢复该目录。
-- **最新完整备份与事务保护**：`application/backups/` 串行收集 v2 全局、月份与默认配置，先在临时目录校验并写清单，
-  再以目录重命名发布；完整验真通过后删除其它已识别旧快照。迁移、恢复或清空事务未提交时由状态层保护必要快照，
-  提交后收敛为最新一份；未知、损坏、符号链接或根目录外目标不会自动删除。普通预算、汇率和状态读取不扫描
-  `backups/`，只有用户显式确认恢复时才读取并完整校验 payload。
-- **月度行情自动获取与三级缓存**：启动自动更新或点击「更新预算」时，应用层按实际所需币种获取行情；进程内缓存
-  （1 小时 TTL，线程安全、同一币种并发只下载一次）→
-  磁盘缓存（`data/rates/YYYY-MM.json`，原子写入）→ 仅在两者都缺失时才下载并回写。
-  若当前月 1 日尚无行情，应用层用上一个自然月的有效序列计算各币种均值，再显式传入底层公式。
-  应用层只为预算实际币种取数，CNY 始终使用恒等汇率 1；月度计算响应不携带展示行情，前端也不另发
-  月度汇率请求。
-- **兼容性**：汇率数据兼容新版 yfinance（MultiIndex 列、带时区索引）与旧版（扁平列）。
-- **健壮性**：请求参数全量校验（规范月份键、非未来月份、日期格式、不跨月、地点已知、金额非负）；
-  删除类接口先全量校验再执行，避免部分成功；错误统一为 `{error: {code, message}}`
-  中文提示（400/404/409/422/502/500）。
-- **安全性**：启动参数只允许回环地址；HTTP Host 仅接受 `127.0.0.1`、`localhost` 与 `[::1]`，浏览器写请求还须为
-  当前回环地址与端口的同源 Origin。应用仍仅供本机个人使用，不是带账号权限模型的远程服务。
+## Design and Engineering
 
-## 风险与注意事项
+- **One calculation layer.** `core/budget/` owns monthly `calculate_travel_budget` and annual `calculate_annual_budget`. `application/budget/` coordinates use cases, standards snapshots, itinerary expansion, and rate fetching. Core formulas consume the supplied inputs and perform no file or network I/O. `core/standards/` parses standards, and `application/defaults/` manages `data/defaults.json` while preserving factory configuration. Legacy Python clients can continue to use the original functions via `functions.py`. New code uses the public interface of the owning module.
+- **Independent annual pipeline.** The annual downloader uses actual trading-day `Close` with its own in-memory cache. Monthly `(Open + Close) / 2`, calendar-day fill rules, and `data/rates/` do not apply. Annual inputs and compact results go in `global.json` under `annualBudgetsByYear` and `annualResultsByYear` respectively. The raw rate series stays outside application state.
+- **Separate asset rate period.** Assets reuse downloading and validation for actual trading-day `Close` with a period of 365 completed calendar days through the previous day. The frontend consumes these reference rates through the application endpoint. Older manual rate fields are preserved and remain outside conversion.
+- **One source for subscription-based fixed budgets.** Each monthly entity saves its full subscription snapshot. The server filters selected items by Mainland China and Overseas applicability, derives monthly `fixed` totals for CNY, HKD, and USD by region during the same request, and passes them explicitly to the core formula. Monthly standards store daily and travel standards alone. The derived `fixed` and legacy `extra` stay out of the standards snapshot. The server uses the default catalog's amounts when it creates a month. Before a month exists, the browser draft saves only subscription edits from the current page and merges them by item ID after creation. Items retired permanently are kept out of later months by `retiredIds`, while the retirement month and earlier snapshots keep the items. The Results page shows the daily and fixed budget detail cards. Core retains compatibility with `extra_details` in old results, and the frontend shows it only as stale historical information.
+- **Separate defaults and monthly values.** The monthly table writes the selected month's `data/months/YYYY-MM.json`. The global dialog writes budget standards and default subscriptions to `data/defaults.json`. Opening the dialog leaves temporary monthly locations and currencies in the month where they were created. Saving defaults neither reads nor writes any existing months. Select **Restore Defaults** for the current month to apply new defaults there. The two views have independent event boundaries.
+- **Cross-device data.** Months live in `data/months/`, assets and annual state in `data/global.json`, defaults in `data/defaults.json`, and cached rates in `data/rates/`. Windows and macOS disk writes, including iCloud and OneDrive paths, use a unique temporary file, full write, fsync, and replace. A failed atomic replacement preserves the old file and reports an error. Browser localStorage serves as a cache. If you edit during a server outage, the app keeps changes in a browser draft and asks whether to recover and resync it after a successful read. Whole-month saves use revision CAS with a server-issued comparison token. A same-month conflict returns `409 STATE_CONFLICT`. The page performs a field-level three-way merge and automatically retries non-overlapping edits. Different months save independently. Global annual and asset state merges by year and portfolio ID. Conflicting fields retain the local edit for review. The month selector saves separately. Default settings use `defaults_revision` for optimistic concurrency over the whole snapshot, protecting saves and restores in other tabs.
+- **One-time v1 → v2 migration.** If startup finds only `data/app-state.json`, it rejects unknown versions, invalid version types, and unknown top-level fields, and validates all months and itinerary ownership. It creates an immutable backup, stages and rereads every month and global document, and publishes `global.json` last as the completion marker. It then creates a recoverable v2 checkpoint. The original v1 bytes, including BOM and line endings, are moved intact into `data/legacy/` along with a per-month migration report. If v1 and published v2 coexist, archiving proceeds only if deterministic reconstruction matches every document exactly. Otherwise startup stops and preserves both versions. Evidence pending before archiving supports completing the report after an interruption. If monthly JSON files exist and both `global.json` and the v1 source are absent, startup stops and preserves the files. Copy all of `data/` before restoring the directory from a complete backup.
+- **Latest complete backup and transaction protection.** `application/backups/` serially collects v2 global, month, and defaults files, verifies them in a temporary directory, writes the manifest, and publishes by renaming the directory. It deletes other recognized snapshots after full verification. The state layer protects required snapshots until a migration, restore, or clear transaction commits. Retention then converges to the latest snapshot. Unknown, corrupt, symlink, and outside-root targets are preserved. Ordinary budget, rate, and state reads skip `backups/`. Explicitly confirmed restores read and fully validate the selected payload.
+- **Automatic monthly rates and three-tier caching.** When the app refreshes at startup or you select **Update Budget**, the application layer fetches the required currencies. It checks the in-memory cache first (one-hour TTL, thread-safe, and one concurrent download per currency), then the atomic disk cache at `data/rates/YYYY-MM.json`, then downloads and updates the caches. If no rates are available on the first day of the current month, the application layer calculates currency means from the previous calendar month's valid series and supplies them explicitly to the core formula. The app requests only currencies needed by the calculation. CNY uses the identity rate of 1. Monthly calculation responses omit display rates, and the frontend sends no separate monthly rate requests.
+- **Compatibility.** The app accepts market data from yfinance versions with MultiIndex columns and timezone-aware indexes as well as older versions with flat columns.
+- **Input validation.** The app validates the full request, including canonical month keys, no future months, date format, ranges contained within a month, known locations, and nonnegative amounts. Deletion endpoints validate every requested item before making changes. English errors use `{error: {code, message}}` and HTTP 400, 404, 409, 422, 502, or 500.
+- **Local security.** Startup accepts loopback addresses only. The HTTP Host must be `127.0.0.1`, `localhost`, or `[::1]`. Browser writes also require an Origin matching the current loopback host and port. The app is for personal, local use and has no remote account permission model.
 
-1. **汇率依赖外网**：汇率来自 Yahoo Finance，无网络或 Yahoo 不可达时汇率/计算会失败。
-   月度算法会为周末、节假日和当前月未来日期补齐估算值；年度算法只统计实际交易日 `Close`，
-   不补非交易日。两者均仅供预算参考。
-   自动拉取必须能访问 Yahoo Finance；当前月 1 日可按上述规则回退，其它拉取失败不会改写已有的磁盘缓存。
-2. **数据存储**：月度实体保存在 `data/months/`，资产与全年状态在 `data/global.json`，默认预算与默认订阅在
-   `data/defaults.json`，汇率缓存位于 `data/rates/`。这些用户数据默认只留在本机，
-   不会因普通保存、启动、退出、提交或推送而自动上传；只有用户显式点击并确认“保存并上传预算数据”时，
-   应用内上传才纳入状态文件和默认配置，不纳入可重建的汇率缓存；新生成的月度缓存由 `.gitignore` 忽略。
-   打开页面只读取服务器文件；仅当读取失败时才回退本机缓存，编辑会留在浏览器草稿中，直到重新连接并确认恢复。
-   故障期间的本机修改会留下未同步标记；服务器恢复后由用户确认是否以本机版本重新同步，不会静默被服务器镜像覆盖。
-   `backups/` 是本机最新完整恢复点且被 Git 忽略，不会随上传同步；稳定状态只保留一份，仅在用户从「数据管理」明确确认恢复时读取 payload。
-   换电脑（含 macOS）后 `git pull` 即可读到已上传的权威数据。「数据管理」删除会同时改磁盘文件。
-3. **行程唯一归属**：同一地点重叠日期段自动去重（只计一次），计算响应中的
-   `warnings` 会提示重复天数；同一天若被分配给不同地点则拒绝计算并提示冲突日期。
-4. **行程不得跨月**：每段行程日期必须位于所选月份内。
-5. **固定预算换算**：订阅月付按原金额、年付按金额除以 12 汇总；所得固定费用与旅居一次性费用按当月平均汇率折算。
+## Limitations and Data Handling
+
+1. **Exchange rates require internet access.** Yahoo Finance outages or a missing connection can prevent rates and calculations. Monthly rates estimate weekends, holidays, and future dates in the current month. Annual rates use actual trading-day `Close` and leave non-trading days out. Both are budgeting estimates. On the first day of the current month, the app can use the fallback described above. Other fetch failures preserve the existing disk cache.
+2. **Data storage.** Monthly entities live in `data/months/`, annual and asset state in `data/global.json`, budget and subscription defaults in `data/defaults.json`, and cached exchange rates in `data/rates/`. New local changes stay on the machine by default. Ordinary app saves, startup, and shutdown do not upload data. Keep user data changes out of routine code commits and pushes. In-app upload takes place only after explicit confirmation of **Save and Upload Budget Data**. Confirmed uploads include state and defaults, and reproducible exchange rate caches stay local. `.gitignore` excludes new monthly caches. On opening, the app reads server files first. If that fails, it uses the local cache and holds edits in a browser draft until you reconnect and confirm recovery. Local edits from an outage retain an unsynced marker and remain available for review after the server comes back.
+
+   `backups/` is the local recovery point, is ignored by Git, and stays out of uploads. Stable operation retains one complete snapshot. The app reads backup payloads only for a restore confirmed in **Data Management**. On another computer, including macOS, `git pull` loads the uploaded authoritative data. Deletions in **Data Management** also affect the disk files.
+3. **Each date belongs to one itinerary location.** Overlapping date ranges at the same location are counted once, and the calculation `warnings` identifies repeated dates. If the same day is assigned to different locations, the app rejects the calculation and reports the conflicting date.
+4. **Each itinerary range stays within one month.** Start and end dates must both fall within the selected month.
+5. **Fixed budget conversion.** Monthly subscriptions use the entered amount and annual subscriptions use one twelfth. Fixed expenses and one-time travel charges use the monthly average exchange rate.

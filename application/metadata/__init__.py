@@ -1,4 +1,4 @@
-"""metadata 模块公开入口。"""
+"""Public interface for display metadata."""
 
 from .service import (
     LOCATION_NAMES,

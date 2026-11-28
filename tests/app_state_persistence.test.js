@@ -205,7 +205,7 @@ test('same-field conflict keeps local edits dirty and never overwrites the newer
 
   assert.equal(await app.flush(), false);
   assert.equal(app.entity().options.region, 'Overseas');
-  assert.equal(app.entity().options.includeTravel, false, '冲突字段保留本机完整值供用户核对');
+  assert.equal(app.entity().options.includeTravel, false, 'Keep the complete local value for the user to review when a field conflicts');
   assert.equal(JSON.stringify(app.dirty()), '["options"]');
   assert.equal(app.baseline().options.includeTravel, true);
   let sent = false;
@@ -268,7 +268,7 @@ test('unregister sends only dirty v2 entities; oversized payload keeps the servi
   const app = loadAppForTest();
   app.seed();
   app.entity().subscriptions.items = Array.from({ length: 420 }, (_, i) => ({
-    id: 'sub-' + i, name: '示例项目 ' + i, currency: 'CNY', amount: 1, cycle: 'monthly',
+    id: 'sub-' + i, name: 'Example item ' + i, currency: 'CNY', amount: 1, cycle: 'monthly',
     included: true, includeByDefault: false, appliesTo: { Mainland: true, Overseas: true },
   }));
   app.mark('subscriptions');
@@ -351,7 +351,7 @@ test('missing heartbeat registration is restored only while the page is still ac
   resolveHeartbeat({ open_tabs: 0, registered: false });
   await pendingHeartbeat;
   assert.deepEqual(closingCalls, ['/api/tabs/heartbeat'],
-    '页面注销后返回的迟到心跳不得再次注册标签页');
+    'Ignore a late heartbeat after the tab unregisters');
   assert.equal(closing.lifecycleRuntime.tabUnregistered, true);
   assert.equal(closing.lifecycleRuntime.tabHeartbeatTimer, null);
 });
@@ -436,7 +436,7 @@ test('closing a clean tab preserves the other tabs’ unsaved drafts', async () 
   assert.deepEqual(Array.from(await clean.recoveryDrafts(), (draft) => draft.bundle.global.annualBudgetsByYear[2026].CNY).sort(), [1, 2]);
 });
 
-test('独立离线草稿恢复时只应用实际编辑的年份，并保留其它年份', async () => {
+test('Recovering a separate offline draft updates only the edited years', async () => {
   const storage = new Map();
   const field = 'annualBudgetsByYear';
   const start = { 2025: { CNY: 1 }, 2026: { CNY: 1 } };
@@ -460,7 +460,7 @@ test('独立离线草稿恢复时只应用实际编辑的年份，并保留其�
     { 2024: { CNY: 3 }, 2025: { CNY: 11 }, 2026: { CNY: 22 } });
 });
 
-test('另一页重算后，修改行程可以沿用新结果详情并将其标为待重算', async () => {
+test('An itinerary edit keeps details recalculated in another tab and marks the result stale', async () => {
   const app = loadAppForTest();
   const month = app.seed();
   month.result = { summary: { total: 1 }, stale: false };
@@ -481,7 +481,7 @@ test('另一页重算后，修改行程可以沿用新结果详情并将其标�
   assert.equal(app.entity().itinerary.Shenzhen[0].end, '2026-09-03');
 });
 
-test('空的成功响应不能丢弃草稿或触发无限次保存', async () => {
+test('An empty success response keeps the draft and avoids an endless save loop', async () => {
   const app = loadAppForTest();
   app.seed();
   app.state.annualBudgetsByYear = { 2026: { CNY: 27 } };
@@ -497,7 +497,7 @@ test('空的成功响应不能丢弃草稿或触发无限次保存', async () =>
   assert.equal(app.state.annualBudgetsByYear[2026].CNY, 27);
 });
 
-test('旧格式首月订阅草稿可与另一标签已建立月份的订阅合并', () => {
+test('Merge a legacy first-month subscription draft into a month created in another tab', () => {
   const app = loadAppForTest();
   const month = app.seed();
   app.entity().subscriptions = { items: [{ id: 'inherited' }], retiredIds: ['retired'] };
@@ -508,7 +508,7 @@ test('旧格式首月订阅草稿可与另一标签已建立月份的订阅合�
   assert.deepEqual(Array.from(app.entity().subscriptions.retiredIds), ['retired']);
 });
 
-test('只有服务确认了对应旧标签页才清理已保存草稿，稍后心跳能补确认', async () => {
+test('Clear saved drafts after server confirmation of their old tab, including on a later heartbeat', async () => {
   const storage = new Map();
   const old = loadAppForTest(storage, 'previous');
   old.seed();

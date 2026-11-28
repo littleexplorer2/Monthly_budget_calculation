@@ -1,4 +1,4 @@
-"""生产模块目录清单；新增、移动或重命名模块时同步更新。"""
+"""List production modules. Update the manifest when adding, moving, or renaming a module."""
 
 PYTHON_MODULES = {
     "core": ("standards", "budget", "rates", "storage"),

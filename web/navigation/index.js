@@ -1,5 +1,5 @@
-/* 顶部主分区与预算子页签导航。
- * 只负责可见区域、活动态和进入统计面板时的组合刷新；各功能仍由对应模块实现。
+/* Main navigation and budget tabs.
+ * Updates visibility and active tabs, and coordinates dashboard refreshes.
  */
 (function register(registry) {
   'use strict';

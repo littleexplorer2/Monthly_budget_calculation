@@ -1,72 +1,72 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>每月预算</title>
+  <title>Monthly Budget</title>
   <style>[hidden]{display:none!important}</style>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="css/style.css?v=20261105-spendee-light-2">
 </head>
 <body>
   <noscript>
-    <div class="noscript">本页面需要启用 JavaScript 才能运行。</div>
+    <div class="noscript">Enable JavaScript to use Monthly Budget.</div>
   </noscript>
 
   <div class="app">
     <div class="workspace">
       <header class="site-header">
         <div class="site-header-inner">
-          <div class="brand" aria-label="每月预算">
+          <div class="brand" aria-label="Monthly Budget">
             <div class="brand-mark">¥</div>
             <div>
-              <div class="brand-name">每月预算</div>
+              <div class="brand-name">Monthly Budget</div>
               <div class="brand-sub">Budget planner</div>
             </div>
           </div>
-          <nav class="primary-nav" aria-label="主要功能">
+          <nav class="primary-nav" aria-label="Main navigation">
             <button type="button" class="primary-nav-item active" data-section="budget">
-              <span class="nav-ico">●</span><span>预算计算</span>
+              <span class="nav-ico">●</span><span>Budget</span>
             </button>
             <button type="button" class="primary-nav-item" data-section="dashboard">
-              <span class="nav-ico">▥</span><span>数据面板</span>
+              <span class="nav-ico">▥</span><span>Dashboard</span>
             </button>
           </nav>
-          <div class="header-period monthly-context" aria-label="预算月份">
+          <div class="header-period monthly-context" aria-label="Budget month">
             <div class="period">
-              <button type="button" id="btn-prev-month" class="period-btn" title="上一月">‹</button>
+              <button type="button" id="btn-prev-month" class="period-btn" title="Previous month">‹</button>
               <span id="month-label" class="period-label">----</span>
-              <button type="button" id="btn-next-month" class="period-btn" title="下一月">›</button>
+              <button type="button" id="btn-next-month" class="period-btn" title="Next month">›</button>
             </div>
-            <button type="button" id="btn-this-month" class="ghost-btn">本月</button>
+            <button type="button" id="btn-this-month" class="ghost-btn">This Month</button>
           </div>
-          <button type="button" id="btn-data-manager" class="header-data-btn">数据管理</button>
+          <button type="button" id="btn-data-manager" class="header-data-btn">Data Management</button>
         </div>
       </header>
 
       <div class="filter-bar" id="options-panel">
         <div class="context-options budget-only">
           <div class="filter-group">
-            <span class="filter-label">居住区域</span>
+            <span class="filter-label">Residence region</span>
             <div class="seg" id="region-seg">
-              <button type="button" class="seg-btn" data-region="Mainland">内地</button>
-              <button type="button" class="seg-btn" data-region="Overseas">境外</button>
+              <button type="button" class="seg-btn" data-region="Mainland">Mainland China</button>
+              <button type="button" class="seg-btn" data-region="Overseas">Overseas</button>
             </div>
           </div>
           <div class="filter-group">
-            <span class="filter-label">包含旅居</span>
+            <span class="filter-label">Include travel</span>
             <label class="switch">
               <input type="checkbox" id="chk-include-travel">
               <span class="switch-ui"></span>
             </label>
             <div id="travel-picker-wrap" hidden>
-              <button type="button" id="travel-picker-btn" class="ghost-btn dd-btn">旅居地点 ▾</button>
+              <button type="button" id="travel-picker-btn" class="ghost-btn dd-btn">Travel Locations ▾</button>
               <div class="dropdown-menu" id="travel-picker-menu" hidden>
                 <div class="dm-head">
-                  <span>选择旅居地点</span>
+                  <span>Choose travel locations</span>
                   <span>
-                    <button type="button" id="tp-all" class="text-btn">全选</button>
-                    <button type="button" id="tp-none" class="text-btn">清空</button>
+                    <button type="button" id="tp-all" class="text-btn">Select All</button>
+                    <button type="button" id="tp-none" class="text-btn">Clear</button>
                   </span>
                 </div>
                 <div id="tp-list"></div>
@@ -75,26 +75,26 @@
           </div>
         </div>
 
-        <nav class="section-nav budget-only" aria-label="预算计算步骤">
-          <button type="button" class="section-nav-item" data-tab="subscriptions">订阅管理</button>
-          <button type="button" class="section-nav-item active" data-tab="standards">预算标准</button>
-          <button type="button" class="section-nav-item" data-tab="itinerary">行程安排</button>
-          <button type="button" class="section-nav-item" data-tab="result">计算结果</button>
+        <nav class="section-nav budget-only" aria-label="Budget sections">
+          <button type="button" class="section-nav-item" data-tab="subscriptions">Subscriptions</button>
+          <button type="button" class="section-nav-item active" data-tab="standards">Budget Standards</button>
+          <button type="button" class="section-nav-item" data-tab="itinerary">Itinerary</button>
+          <button type="button" class="section-nav-item" data-tab="result">Results</button>
         </nav>
-        <nav class="dashboard-nav dashboard-only" aria-label="统计面板分区">
-          <button type="button" class="dashboard-nav-item active" data-dashboard-tab="analysis">年度总览</button>
-          <button type="button" class="dashboard-nav-item" data-dashboard-tab="assets">资产管理</button>
+        <nav class="dashboard-nav dashboard-only" aria-label="Dashboard sections">
+          <button type="button" class="dashboard-nav-item active" data-dashboard-tab="analysis">Annual Overview</button>
+          <button type="button" class="dashboard-nav-item" data-dashboard-tab="assets">Assets</button>
         </nav>
 
         <div class="context-actions budget-only">
-          <button type="button" id="btn-defaults-modal" class="ghost-btn" title="编辑保存在服务器的默认预算标准（写入 data/defaults.json）">⚙ 默认预算标准</button>
-          <button type="button" id="btn-calculate" class="cta">更新预算</button>
+          <button type="button" id="btn-defaults-modal" class="ghost-btn" title="Edit the default budget standards saved to data/defaults.json">⚙ Default Standards</button>
+          <button type="button" id="btn-calculate" class="cta">Update Budget</button>
         </div>
       </div>
 
       <div id="network-banner" class="network-banner" hidden role="alert">
-        <span id="network-banner-text">暂时无法从 Yahoo Finance 获取汇率数据；请稍后重试。</span>
-        <button type="button" id="btn-network-retry" class="ghost-btn">重新检测</button>
+        <span id="network-banner-text">Yahoo Finance exchange rates are temporarily unavailable. Try again later.</span>
+        <button type="button" id="btn-network-retry" class="ghost-btn">Check Again</button>
       </div>
 
       <main class="content">
@@ -102,49 +102,49 @@
           <div class="view-head compact-head">
             <div>
               <span class="eyebrow">SUBSCRIPTION BUDGET</span>
-              <h1>订阅管理 <span class="muted" id="subscriptions-month-label"></span></h1>
+              <h1>Subscriptions <span class="muted" id="subscriptions-month-label"></span></h1>
             </div>
           </div>
           <article class="sheet subscription-sheet">
             <div class="subscription-summary-head">
-              <span id="subscription-count">0 / 0 项计入本月</span>
-              <span>固定预算月均汇总</span>
+              <span id="subscription-count">0 / 0 included this month</span>
+              <span>Monthly Subscription Totals</span>
             </div>
             <div id="subscription-totals" class="subscription-totals" aria-live="polite"></div>
             <div id="subscription-list" class="subscription-list"></div>
-            <p class="footnote">每个月保存独立快照；“计入默认”决定下个月是否默认计入，“计入当月预算”只决定本月固定预算。月付按当月金额、年付按金额 ÷ 12 计入。</p>
+            <p class="footnote">Each month has its own snapshot. Include by default applies to future months, and Include this month applies to this month's fixed budget. Monthly subscriptions count in full. Annual subscriptions count as one-twelfth of the amount.</p>
           </article>
         </section>
 
         <section id="tab-standards" class="tab-panel active">
           <div class="view-head">
-            <h1>当月预算标准 <span class="muted" id="standards-month-label"></span></h1>
+            <h1>Monthly Budget Standards <span class="muted" id="standards-month-label"></span></h1>
             <div class="view-actions">
-              <button type="button" id="btn-reset-standards" class="ghost-btn">恢复默认</button>
-              <button type="button" id="btn-reset-factory" class="ghost-btn danger">恢复出厂默认</button>
+              <button type="button" id="btn-reset-standards" class="ghost-btn">Restore Defaults</button>
+              <button type="button" id="btn-reset-factory" class="ghost-btn danger">Restore Factory Defaults</button>
             </div>
           </div>
 
-          <!-- 当月标准三张表：数值由 JS 填充，结构固定可见 -->
+          <!-- The three monthly standards tables stay visible while JavaScript fills in the values. -->
           <div class="stack" id="standards-month-body">
             <article class="sheet">
               <div class="sheet-head">
-                <h2>定居 · 可变预算</h2>
-                <button type="button" id="btn-add-variable" class="text-btn">＋ 新建地点</button>
+                <h2>Residence · Variable Budget</h2>
+                <button type="button" id="btn-add-variable" class="text-btn">＋ Add Location</button>
               </div>
-              <p class="sheet-rule">每日预算 × 定居天数，按当日汇率折算。</p>
+              <p class="sheet-rule">Daily amounts are converted using the exchange rate for each day of residence.</p>
               <div id="variable-standards-table" class="row-list"></div>
             </article>
 
             <article class="sheet">
               <div class="sheet-head">
-                <h2>固定预算 <span class="muted" id="fixed-region-label"></span></h2>
+                <h2>Fixed Budget <span class="muted" id="fixed-region-label"></span></h2>
               </div>
-              <p class="sheet-rule">只读：直接取本月已勾选订阅项目的各币种月均合计，不再手工填写。</p>
+              <p class="sheet-rule">Read-only totals come from this month's selected subscriptions, averaged per month by currency.</p>
               <div id="fixed-standards-table" class="row-list"></div>
             </article>
 
-            <!-- 旅居小节由 JS 按「包含旅居」开关创建/销毁 -->
+            <!-- JavaScript adds or removes the travel section when Include travel changes. -->
             <div id="travel-standards-host"></div>
           </div>
         </section>
@@ -152,22 +152,22 @@
         <section id="tab-itinerary" class="tab-panel">
           <div class="view-head">
             <div>
-              <h1>行程安排 <span id="itinerary-month" class="muted"></span></h1>
+              <h1>Itinerary <span id="itinerary-month" class="muted"></span></h1>
             </div>
-            <button type="button" id="btn-clear-all" class="ghost-btn danger">清空本月行程</button>
+            <button type="button" id="btn-clear-all" class="ghost-btn danger">Clear Itinerary</button>
           </div>
 
           <div class="itin-grid">
             <div class="stack">
               <article class="sheet location-picker-sheet">
-                <h2>选择地点</h2>
+                <h2>Choose a Location</h2>
                 <div class="loc-groups">
                   <div class="loc-group">
-                    <div class="loc-group-title">定居</div>
+                    <div class="loc-group-title">Residence</div>
                     <div id="loc-chips-settle" class="chips"></div>
                   </div>
                   <div class="loc-group" id="loc-group-travel" hidden>
-                    <div class="loc-group-title">旅居</div>
+                    <div class="loc-group-title">Travel</div>
                     <div id="loc-chips-travel" class="chips"></div>
                   </div>
                 </div>
@@ -175,25 +175,25 @@
               <article class="sheet calendar-sheet">
                 <div class="cal-head">
                   <span id="cal-title" class="cal-title">----</span>
-                  <span class="cal-hint">点击两个日期选中时间段</span>
+                  <span class="cal-hint">Select two dates to set a range</span>
                 </div>
                 <div id="cal-grid" class="cal-grid"></div>
                 <div class="cal-legend">
-                  <span class="lg"><i class="dot dot-active"></i>当前地点</span>
-                  <span class="lg"><i class="dot dot-other"></i>其他地点</span>
-                  <span class="lg"><i class="dot dot-preview"></i>待选</span>
+                  <span class="lg"><i class="dot dot-active"></i>Selected location</span>
+                  <span class="lg"><i class="dot dot-other"></i>Other locations</span>
+                  <span class="lg"><i class="dot dot-preview"></i>Preview</span>
                 </div>
                 <div class="cal-manual">
-                  <input type="date" id="cal-manual-start" title="开始">
+                  <input type="date" id="cal-manual-start" title="Start">
                   <span class="sep">–</span>
-                  <input type="date" id="cal-manual-end" title="结束">
-                  <button type="button" id="btn-add-range" class="ghost-btn">添加</button>
+                  <input type="date" id="cal-manual-end" title="End">
+                  <button type="button" id="btn-add-range" class="ghost-btn">Add</button>
                 </div>
               </article>
             </div>
             <div class="stack">
               <article class="sheet">
-                <h2>本月行程</h2>
+                <h2>This Month's Itinerary</h2>
                 <div id="itinerary-list"></div>
                 <div id="itinerary-summary" class="itinerary-summary"></div>
               </article>
@@ -205,12 +205,12 @@
           <section id="tab-analysis" class="dashboard-block active">
             <div class="view-head compact-head">
               <div>
-                <h1>全年预算与月度比较</h1>
-                <p class="lede">全年预算使用年初至截止日的实际交易日收盘汇率；右侧独立比较已计算的各月预算。</p>
+                <h1>Annual Budget and Monthly Comparison</h1>
+                <p class="lede">The annual budget uses trading-day closing rates from January 1 through the cutoff date. The monthly comparison uses saved budget results.</p>
               </div>
               <div class="annual-year-controls">
-                <label for="annual-year">预算年份</label>
-                <select id="annual-year" class="ghost-select" aria-label="全年预算年份"></select>
+                <label for="annual-year">Budget Year</label>
+                <select id="annual-year" class="ghost-select" aria-label="Annual budget year"></select>
               </div>
             </div>
 
@@ -218,81 +218,81 @@
             <article class="sheet annual-budget-card">
               <div class="sheet-head">
                 <div>
-                  <h2 id="annual-budget-title">全年预算计算</h2>
-                  <p class="sheet-rule" id="annual-budget-range">正在准备年初至今日的收盘汇率…</p>
+                  <h2 id="annual-budget-title">Annual Budget</h2>
+                  <p class="sheet-rule" id="annual-budget-range">Loading closing rates from January 1 through today…</p>
                 </div>
-                <span id="annual-budget-status" class="hint">待加载</span>
+                <span id="annual-budget-status" class="hint">Pending</span>
               </div>
               <div class="annual-total" aria-live="polite">
-                <span>全年预算合计</span>
+                <span>Annual Budget Total</span>
                 <strong id="annual-budget-total">¥ 0.00</strong>
-                <small id="annual-budget-meta">输入各币种全年金额后计算</small>
+                <small id="annual-budget-meta">Enter annual amounts by currency to calculate the total</small>
               </div>
               <div class="annual-budget-table-wrap">
                 <table class="detail-table annual-budget-table">
                   <thead>
                     <tr>
-                      <th>币种</th>
-                      <th class="num">全年当地金额</th>
-                      <th class="num">年平均收盘汇率</th>
-                      <th class="num">收盘样本</th>
-                      <th class="num">折合人民币</th>
+                      <th>Currency</th>
+                      <th class="num">Annual Local Amount</th>
+                      <th class="num">Avg. Closing Rate</th>
+                      <th class="num">Observations</th>
+                      <th class="num">CNY Equivalent</th>
                     </tr>
                   </thead>
                   <tbody id="annual-budget-rows"></tbody>
                 </table>
               </div>
-              <p id="annual-budget-note" class="footnote">非交易日不填充；年平均按 Yahoo Finance 实际 Close 观测直接求算术平均。</p>
+              <p id="annual-budget-note" class="footnote">The annual rate is the arithmetic mean of actual trading-day Close values from Yahoo Finance.</p>
               <div class="annual-budget-actions">
-                <button type="button" id="btn-calculate-annual" class="cta">更新全年预算</button>
+                <button type="button" id="btn-calculate-annual" class="cta">Update Annual Budget</button>
               </div>
             </article>
 
             <article class="sheet monthly-comparison-card">
               <div class="sheet-head monthly-comparison-head">
                 <div>
-                  <h2>各月预算比较</h2>
-                  <p class="sheet-rule">纵轴为已保存的月度总预算（人民币）。</p>
+                  <h2>Monthly Budget Comparison</h2>
+                  <p class="sheet-rule">The vertical axis shows saved monthly budget totals in CNY.</p>
                 </div>
               </div>
               <div class="analysis-kpis" aria-live="polite">
-                <div><span>已计算月份</span><strong id="analysis-month-count">0</strong></div>
-                <div><span>合计</span><strong id="analysis-month-total">¥ 0.00</strong></div>
-                <div><span>月均</span><strong id="analysis-month-average">¥ 0.00</strong></div>
+                <div><span>Calculated Months</span><strong id="analysis-month-count">0</strong></div>
+                <div><span>Total</span><strong id="analysis-month-total">¥ 0.00</strong></div>
+                <div><span>Monthly Average</span><strong id="analysis-month-average">¥ 0.00</strong></div>
               </div>
               <div class="analysis-toolbar">
                 <div class="filter-group analysis-period">
-                  <span class="filter-label">时间段</span>
+                  <span class="filter-label">Date range</span>
                   <input type="hidden" id="analysis-from" value="">
                   <details class="analysis-range-picker" data-analysis-range="from">
-                    <summary class="ghost-select analysis-range-trigger" aria-label="起始月份">
-                      <span data-analysis-range-label="from">选择月份</span>
+                    <summary class="ghost-select analysis-range-trigger" aria-label="Start month">
+                      <span data-analysis-range-label="from">Select Month</span>
                     </summary>
-                    <div class="analysis-range-options" data-analysis-range-options="from" role="listbox" aria-label="起始月份"></div>
+                    <div class="analysis-range-options" data-analysis-range-options="from" role="listbox" aria-label="Start month"></div>
                   </details>
                   <span class="sep">–</span>
                   <input type="hidden" id="analysis-to" value="">
                   <details class="analysis-range-picker" data-analysis-range="to">
-                    <summary class="ghost-select analysis-range-trigger" aria-label="结束月份">
-                      <span data-analysis-range-label="to">选择月份</span>
+                    <summary class="ghost-select analysis-range-trigger" aria-label="End month">
+                      <span data-analysis-range-label="to">Select Month</span>
                     </summary>
-                    <div class="analysis-range-options" data-analysis-range-options="to" role="listbox" aria-label="结束月份"></div>
+                    <div class="analysis-range-options" data-analysis-range-options="to" role="listbox" aria-label="End month"></div>
                   </details>
                 </div>
                 <div class="filter-group" id="analysis-tags-region">
-                  <span class="filter-label">境内 / 境外</span>
-                  <label class="tag-check"><input type="checkbox" value="Mainland"><span>内地</span></label>
-                  <label class="tag-check"><input type="checkbox" value="Overseas"><span>境外</span></label>
+                  <span class="filter-label">Residence region</span>
+                  <label class="tag-check"><input type="checkbox" value="Mainland"><span>Mainland China</span></label>
+                  <label class="tag-check"><input type="checkbox" value="Overseas"><span>Overseas</span></label>
                 </div>
                 <div class="filter-group" id="analysis-tags-travel">
-                  <span class="filter-label">是否旅居</span>
-                  <label class="tag-check"><input type="checkbox" value="1"><span>含旅居</span></label>
-                  <label class="tag-check"><input type="checkbox" value="0"><span>不含旅居</span></label>
+                  <span class="filter-label">Travel</span>
+                  <label class="tag-check"><input type="checkbox" value="1"><span>With travel</span></label>
+                  <label class="tag-check"><input type="checkbox" value="0"><span>Without travel</span></label>
                 </div>
               </div>
               <div id="analysis-legend" class="analysis-legend"></div>
               <div id="analysis-chart" class="analysis-chart"></div>
-              <p id="analysis-empty" class="empty" hidden>还没有可绘制的月份。请先在各月添加行程并更新预算，本页会自动读取已保存结果。</p>
+              <p id="analysis-empty" class="empty" hidden>No months to chart yet. Add itineraries and update their budgets to see the saved results here.</p>
             </article>
           </div>
           </section>
@@ -301,25 +301,25 @@
             <div class="view-head compact-head">
               <div>
                 <span class="eyebrow">ASSET MANAGEMENT</span>
-                <h1>资产管理</h1>
-                <p class="lede">按活期、定期与投资记录资产；外币使用最近 365 天实际交易日收盘汇率均值换算。</p>
+                <h1>Assets</h1>
+                <p class="lede">Track cash, term deposits, and investments. Foreign currency amounts use average closing rates from trading days in the last 365 days.</p>
               </div>
             </div>
 
             <div class="asset-kpis" aria-live="polite">
               <article class="asset-kpi-card">
-                <div class="asset-kpi-card-title"><span>资产规模</span><small>金额与计算基数</small></div>
+                <div class="asset-kpi-card-title"><span>Asset Value</span><small>Total and baseline</small></div>
                 <div class="asset-kpi-values asset-kpi-values-scale">
-                  <div><span>当前资产总额</span><strong id="asset-current-total">约 ¥ 0.00</strong><small id="asset-total-note">尚未添加资产</small></div>
-                  <div><span>相对计算基数</span><strong id="asset-base-progress">0.00%</strong><small id="asset-base-note">当前总额 ÷ 计算基数</small></div>
+                  <div><span>Current Total</span><strong id="asset-current-total">≈ ¥ 0.00</strong><small id="asset-total-note">No assets yet</small></div>
+                  <div><span>Relative to Baseline</span><strong id="asset-base-progress">0.00%</strong><small id="asset-base-note">Current total ÷ baseline</small></div>
                 </div>
               </article>
               <article class="asset-kpi-card">
-                <div class="asset-kpi-card-title"><span>资产配置指标</span><small>按当前资产总额计算</small></div>
+                <div class="asset-kpi-card-title"><span>Asset Allocation</span><small>Share of current assets</small></div>
                 <div class="asset-kpi-values asset-kpi-values-rates">
-                  <div><span>现金率</span><strong id="asset-cash-rate">0.00%</strong><small>活期 ÷ 当前资产</small></div>
-                  <div><span>投资资产率</span><strong id="asset-investment-rate">0.00%</strong><small>定期与投资 ÷ 当前资产</small></div>
-                  <div><span>存款率</span><strong id="asset-deposit-rate">0.00%</strong><small>活期与定期 ÷ 当前资产</small></div>
+                  <div><span>Cash Ratio</span><strong id="asset-cash-rate">0.00%</strong><small>Cash ÷ total assets</small></div>
+                  <div><span>Investment Ratio</span><strong id="asset-investment-rate">0.00%</strong><small>Term deposits and investments ÷ total assets</small></div>
+                  <div><span>Deposit Ratio</span><strong id="asset-deposit-rate">0.00%</strong><small>Cash and term deposits ÷ total assets</small></div>
                 </div>
               </article>
             </div>
@@ -327,51 +327,51 @@
             <div class="asset-overview-grid">
               <article class="sheet asset-reference-card">
                 <div class="sheet-head">
-                  <div><h2>计算基数与最近一年均值</h2><p class="sheet-rule">HKD / USD 使用最近 365 天实际交易日 Close 的算术平均。</p></div>
-                  <button type="button" id="btn-refresh-asset-rates" class="text-btn">更新均值</button>
+                  <div><h2>Asset Baseline and Exchange Rates</h2><p class="sheet-rule">HKD and USD rates are the arithmetic means of trading-day Close values over the last 365 days.</p></div>
+                  <button type="button" id="btn-refresh-asset-rates" class="text-btn">Refresh Rates</button>
                 </div>
                 <div class="asset-settings">
                   <div class="asset-base-composition">
-                    <span class="asset-setting-label">计算基数</span>
+                    <span class="asset-setting-label">Asset Baseline</span>
                     <div class="asset-base-fields">
-                      <label class="field-stack"><span>CNY</span><input type="number" min="0" step="0.01" value="20000" data-asset-base-currency="CNY" aria-label="CNY 计算基数"></label>
-                      <label class="field-stack"><span>HKD</span><input type="number" min="0" step="0.01" value="0" data-asset-base-currency="HKD" aria-label="HKD 计算基数"></label>
-                      <label class="field-stack"><span>USD</span><input type="number" min="0" step="0.01" value="0" data-asset-base-currency="USD" aria-label="USD 计算基数"></label>
+                      <label class="field-stack"><span>CNY</span><input type="number" min="0" step="0.01" value="20000" data-asset-base-currency="CNY" aria-label="CNY asset baseline"></label>
+                      <label class="field-stack"><span>HKD</span><input type="number" min="0" step="0.01" value="0" data-asset-base-currency="HKD" aria-label="HKD asset baseline"></label>
+                      <label class="field-stack"><span>USD</span><input type="number" min="0" step="0.01" value="0" data-asset-base-currency="USD" aria-label="USD asset baseline"></label>
                     </div>
                     <div class="asset-base-total" aria-live="polite">
-                      <span>基数折合人民币</span>
-                      <strong id="asset-base-total">约 ¥ 20,000.00</strong>
+                      <span>Baseline in CNY</span>
+                      <strong id="asset-base-total">≈ ¥ 20,000.00</strong>
                     </div>
                   </div>
-                  <div class="asset-rate-readout asset-rate-readout-compact"><span>HKD / CNY</span><strong data-asset-rate-output="HKD">正在获取…</strong></div>
-                  <div class="asset-rate-readout asset-rate-readout-compact"><span>USD / CNY</span><strong data-asset-rate-output="USD">正在获取…</strong></div>
+                  <div class="asset-rate-readout asset-rate-readout-compact"><span>HKD / CNY</span><strong data-asset-rate-output="HKD">Loading…</strong></div>
+                  <div class="asset-rate-readout asset-rate-readout-compact"><span>USD / CNY</span><strong data-asset-rate-output="USD">Loading…</strong></div>
                 </div>
-                <p class="footnote" id="asset-rate-source-note">CNY 汇率固定为 1；正在获取最近一年参考汇率。</p>
+                <p class="footnote" id="asset-rate-source-note">The CNY rate is 1. Loading reference rates for the last 365 days.</p>
               </article>
 
               <article class="sheet asset-allocation-card">
-                <div class="sheet-head"><div><h2>币种结构</h2><p class="sheet-rule">CNY / HKD / USD 折合人民币后的当前占比。</p></div></div>
+                <div class="sheet-head"><div><h2>Currency Mix</h2><p class="sheet-rule">Current CNY, HKD, and USD shares after conversion to CNY.</p></div></div>
                 <div id="asset-currency-allocation" class="asset-allocation"></div>
               </article>
             </div>
 
             <div class="asset-sections-grid">
               <article class="sheet asset-section asset-section-cash">
-                <div class="asset-section-title"><span class="asset-section-index">01</span><div><h2>活期存款</h2><p class="sheet-rule">消费与储备账户</p></div></div>
-                <div class="asset-head-actions"><span id="asset-cash-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="cash">＋ 新增活期</button></div>
-                <p class="asset-section-description">记录可随时使用的现金与消费账户。</p>
+                <div class="asset-section-title"><span class="asset-section-index">01</span><div><h2>Cash Deposits</h2><p class="sheet-rule">Spending and reserve accounts</p></div></div>
+                <div class="asset-head-actions"><span id="asset-cash-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="cash">＋ Add Cash</button></div>
+                <p class="asset-section-description">Track available cash and spending accounts.</p>
                 <div id="asset-cash-list" class="asset-list"></div>
               </article>
               <article class="sheet asset-section asset-section-term">
-                <div class="asset-section-title"><span class="asset-section-index">02</span><div><h2>定期存款</h2><p class="sheet-rule">银行定期本金</p></div></div>
-                <div class="asset-head-actions"><span id="asset-term-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="term">＋ 新增定期</button></div>
-                <p class="asset-section-description">记录各币种定期本金，和投资类资产分开统计。</p>
+                <div class="asset-section-title"><span class="asset-section-index">02</span><div><h2>Term Deposits</h2><p class="sheet-rule">Bank term deposit principal</p></div></div>
+                <div class="asset-head-actions"><span id="asset-term-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="term">＋ Add Deposit</button></div>
+                <p class="asset-section-description">Track term deposit principal separately from investments.</p>
                 <div id="asset-term-list" class="asset-list"></div>
               </article>
               <article class="sheet asset-section asset-section-investment">
-                <div class="asset-section-title"><span class="asset-section-index">03</span><div><h2>投资</h2><p class="sheet-rule">基金与其它投资</p></div></div>
-                <div class="asset-head-actions"><span id="asset-investment-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="investment">＋ 新增投资</button></div>
-                <p class="asset-section-description">记录基金或其它投资；暂不使用时可保持为空。</p>
+                <div class="asset-section-title"><span class="asset-section-index">03</span><div><h2>Investments</h2><p class="sheet-rule">Funds and other investments</p></div></div>
+                <div class="asset-head-actions"><span id="asset-investment-summary" class="sheet-total"></span><button type="button" class="text-btn" data-action="add-asset" data-asset-kind="investment">＋ Add Investment</button></div>
+                <p class="asset-section-description">Use this optional section to track funds and other investments.</p>
                 <div id="asset-investment-list" class="asset-list"></div>
               </article>
             </div>
@@ -381,9 +381,9 @@
         <section id="tab-result" class="tab-panel">
           <div class="view-head">
             <div>
-              <h1 id="result-title">计算结果</h1>
+              <h1 id="result-title">Results</h1>
             </div>
-            <button type="button" id="btn-recalc" class="ghost-btn">重新计算</button>
+            <button type="button" id="btn-recalc" class="ghost-btn">Recalculate</button>
           </div>
           <div id="result-summary"></div>
           <div id="result-meta" class="result-meta"></div>
@@ -391,18 +391,18 @@
           <div class="result-details">
             <article class="sheet result-details-wide">
               <div class="sheet-head">
-                <h2>每日预算明细</h2>
+                <h2>Daily Budget Details</h2>
                 <span id="daily-details-total" class="sheet-total"></span>
               </div>
-              <p class="sheet-rule">按当天汇率逐日折算：每日预算额 × 所在地天数（定居与旅居每日预算都在这里）。</p>
+              <p class="sheet-rule">Daily amounts for residence and travel are converted at the exchange rate for each day at the location.</p>
               <div id="daily-details-table"></div>
             </article>
             <article class="sheet">
               <div class="sheet-head">
-                <h2>固定预算明细</h2>
+                <h2>Fixed Budget Details</h2>
                 <span id="fixed-details-total" class="sheet-total"></span>
               </div>
-              <p class="sheet-rule">订阅月均固定预算与旅居一次性费用按当月平均汇率折算，每月各算一次。</p>
+              <p class="sheet-rule">Monthly subscription averages and one-time travel costs are each converted once at the average monthly rate.</p>
               <div id="fixed-details-table"></div>
             </article>
           </div>
@@ -411,28 +411,28 @@
     </div>
   </div>
 
-  <!-- 默认配置弹窗独立于预算页签，订阅管理与预算标准页都可正常打开。 -->
+  <!-- The default settings dialog can open from either Subscriptions or Budget Standards. -->
   <div id="defaults-modal" class="modal-overlay" hidden>
     <div class="modal modal-xl">
       <div class="modal-head">
-        <h3>默认预算与订阅配置</h3>
+        <h3>Default Budget and Subscriptions</h3>
         <div class="modal-head-actions">
-          <span id="defaults-hint" class="hint">默认配置</span>
-          <button type="button" id="btn-defaults-close" class="period-btn" title="关闭">✕</button>
+          <span id="defaults-hint" class="hint">Default Settings</span>
+          <button type="button" id="btn-defaults-close" class="period-btn" title="Close">✕</button>
         </div>
       </div>
       <div class="defaults-scope">
         <label class="switch-inline">
           <input type="checkbox" id="chk-defaults-show-all">
-          <span>显示全部旅居预算</span>
+          <span>Show All Travel Budgets</span>
         </label>
         <span class="hint" id="defaults-scope-hint"></span>
       </div>
       <div id="defaults-editor" class="defaults-editor"></div>
       <div class="modal-foot">
-        <button type="button" id="btn-discard-defaults" class="ghost-btn" hidden>放弃修改</button>
+        <button type="button" id="btn-discard-defaults" class="ghost-btn" hidden>Discard Changes</button>
         <span class="modal-foot-spacer"></span>
-        <button type="button" id="btn-save-defaults" class="cta">保存默认配置</button>
+        <button type="button" id="btn-save-defaults" class="cta">Save Defaults</button>
       </div>
     </div>
   </div>
@@ -440,14 +440,14 @@
   <div id="add-std-modal" class="modal-overlay" hidden>
     <div class="modal">
       <div class="modal-head">
-        <h3 id="add-std-title">新建预算标准</h3>
-        <button type="button" id="btn-add-close" class="period-btn" title="关闭">✕</button>
+        <h3 id="add-std-title">Add Budget Standard</h3>
+        <button type="button" id="btn-add-close" class="period-btn" title="Close">✕</button>
       </div>
       <p class="lede" id="add-std-note"></p>
       <div class="add-form" id="add-std-form"></div>
       <div class="modal-foot">
-        <button type="button" id="btn-add-cancel" class="ghost-btn">取消</button>
-        <button type="button" id="btn-add-ok" class="cta">保存</button>
+        <button type="button" id="btn-add-cancel" class="ghost-btn">Cancel</button>
+        <button type="button" id="btn-add-ok" class="cta">Save</button>
       </div>
     </div>
   </div>
@@ -455,16 +455,16 @@
   <div id="data-modal" class="modal-overlay" hidden>
     <div class="modal modal-lg">
       <div class="modal-head">
-        <h3>数据管理</h3>
-        <button type="button" id="btn-data-close" class="period-btn" title="关闭">✕</button>
+        <h3>Data Management</h3>
+        <button type="button" id="btn-data-close" class="period-btn" title="Close">✕</button>
       </div>
-      <p class="lede">行程、订阅、资产、预算标准与计算结果只保存在本机项目 data/ 目录。程序在稳定状态只保留最新一份经校验的完整 v2 备份；恢复仍须再次确认。程序不会自动上传任何用户数据。</p>
+      <p class="lede">The app saves itineraries, subscriptions, assets, budget standards, and results in the local data/ directory. It retains the latest verified complete v2 backup and requires confirmation to restore it. Uploads require explicit approval.</p>
       <div id="data-modal-list" class="data-list"></div>
-      <p id="data-upload-status" class="data-upload-status">显式确认的上传包含 data/global.json、data/months/*.json 与 data/defaults.json；不包含 data/rates/ 或本机迁移归档，需要预先配置远程仓库和 Git 登录。</p>
+      <p id="data-upload-status" class="data-upload-status">Confirmed uploads include data/global.json, data/months/*.json, and data/defaults.json. Exchange rate caches and local migration archives stay on this computer. Set up the Git remote and credentials before uploading.</p>
       <div class="modal-foot">
-        <button type="button" id="btn-data-clear-all" class="ghost-btn danger">清空全部</button>
-        <button type="button" id="btn-data-upload" class="ghost-btn primary">保存并上传预算数据</button>
-        <button type="button" id="btn-data-close2" class="ghost-btn">关闭</button>
+        <button type="button" id="btn-data-clear-all" class="ghost-btn danger">Clear All</button>
+        <button type="button" id="btn-data-upload" class="ghost-btn primary">Save and Upload Budget Data</button>
+        <button type="button" id="btn-data-close2" class="ghost-btn">Close</button>
       </div>
     </div>
   </div>
@@ -472,7 +472,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="loading-overlay" class="loading-overlay" role="status" aria-live="polite" hidden>
     <div class="spinner"></div>
-    <div id="loading-text">加载中…</div>
+    <div id="loading-text">Loading…</div>
   </div>
 
   <script src="vendor/echarts.min.js"></script>

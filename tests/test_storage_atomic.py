@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""权威 JSON 的原子写必须完整发布，失败时不得破坏旧文件。"""
+"""Verify atomic JSON publication and preservation of the prior file on failure."""
 
 import os
 from pathlib import Path

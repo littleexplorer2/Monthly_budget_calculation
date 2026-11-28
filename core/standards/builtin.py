@@ -1,25 +1,25 @@
-"""预算出厂默认值的唯一来源；用户覆盖由应用层管理。"""
+"""Source of built-in budget standards. The application manages user overrides."""
 
 import copy
 
-# 出厂配置不随用户覆盖改变；应用层复制后维护运行时标准。
+# The application copies the built-in standards before applying user overrides.
 VARIABLE_BUDGET_STANDARDS = {
-    # 深圳定居预算
+    # Shenzhen residence budget
     "Shenzhen": {"CNY": 80},
-    # 香港定居预算
+    # Hong Kong residence budget
     "Hong_Kong": {"HKD": 150},
-    # 成都定居预算
+    # Chengdu residence budget
     "Chengdu": {"CNY": 30},
 }
 
 FIXED_BUDGET_STANDARDS = {
-    # 内地
+    # Mainland China
     "Mainland": {"USD": 22, "CNY": 64, "HKD": 46},
-    # 境外
+    # Overseas
     "Overseas": {"USD": 10, "CNY": 64, "HKD": 88},
 }
 
-# 额外预算（与固定预算相同：各币种月额 × 当月平均汇率，每月只计算一次）
+# Extra budget uses each currency's monthly amount and the month's average rate once per month.
 EXTRA_BUDGET_STANDARDS = {
     "CNY": 0,
     "USD": 0,
@@ -27,17 +27,17 @@ EXTRA_BUDGET_STANDARDS = {
 }
 
 TRAVEL_BUDGET_STANDARDS = {
-    # 上海旅居预算
+    # Shanghai travel budget
     "Shanghai": {"CNY": {
             "daily": 175,
             "once": 200,
         },},
-    # 台北旅居预算
+    # Taipei travel budget
     "Taipei": {"TWD": {
             "daily": 1450,
             "once": 1000,
         },},
-    # 曼谷旅居预算
+    # Bangkok travel budget
     "Bangkok": {"THB": {
             "daily": 1100,
             "once": 2000,
@@ -46,7 +46,7 @@ TRAVEL_BUDGET_STANDARDS = {
 
 
 def builtin_standards_snapshot() -> dict:
-    """返回可独立修改的出厂配置副本，不共享嵌套可变对象。"""
+    """Return a deep copy of the built-in standards."""
     return copy.deepcopy({
         "variable": VARIABLE_BUDGET_STANDARDS,
         "fixed": FIXED_BUDGET_STANDARDS,

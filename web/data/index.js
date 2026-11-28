@@ -1,4 +1,4 @@
-/* v2 数据管理、显式删除/清空与用户发起的仓库上传。 */
+/* Data management, explicit deletion and clearing, and user-initiated uploads. */
 (function register(registry) {
   'use strict';
   registry.data = Object.freeze({
@@ -16,7 +16,7 @@
       async function openDataManager() {
         feedbackModule.setElVisible(sharedModule.$('#data-modal'), true);
         const listBox = sharedModule.$('#data-modal-list');
-        if (listBox) listBox.innerHTML = '<p class="empty">正在读取已保存数据…</p>';
+        if (listBox) listBox.innerHTML = '<p class="empty">Loading saved data…</p>';
         const months = new Set(Object.keys(state.monthsByKey || {}));
         let rateMonths = [];
         let backups = [];
@@ -25,7 +25,7 @@
           const data = await apiModule.api('/api/data/rates', { timeout: 10000 });
           rateMonths = (data && data.months) || [];
           rateMonths.forEach((month) => months.add(month));
-        } catch (_) { /* 后端不可达时仍展示内存实体 */ }
+        } catch (_) { /* Show in-memory records if the server is unreachable */ }
         try {
           const catalog = await apiModule.api('/api/backups', { timeout: 10000 });
           backups = Array.isArray(catalog && catalog.backups) ? catalog.backups : [];
@@ -43,22 +43,22 @@
         const list = Array.from(months).sort();
         if (!listBox) return;
         if (!list.length && !annualYears.length && !assetPortfolio && !backups.length) {
-          listBox.innerHTML = '<p class="empty">暂无已保存的数据</p>';
+          listBox.innerHTML = '<p class="empty">No saved data</p>';
           return;
         }
         const retentionNote = backupRetention && backupRetention.cleanupPending
-          ? '<p class="footnote is-warning">最新完整备份已保留；另有无法自动删除的旧、损坏或未知目录，请查看下列状态。</p>'
-          : (backups.length ? '<p class="footnote">稳定状态自动只保留最新一份完整备份。</p>' : '');
-        const backupHtml = `<div class="data-section-title">最新完整备份</div>${retentionNote}${backups.length
+          ? '<p class="footnote is-warning">The latest complete backup was kept. Review the older, damaged, or unknown backups below for cleanup status.</p>'
+          : (backups.length ? '<p class="footnote">After a successful operation, only the latest complete backup is kept automatically.</p>' : '');
+        const backupHtml = `<div class="data-section-title">Latest Complete Backup</div>${retentionNote}${backups.length
           ? backups.map((backup) => {
-            const created = backup.createdAt ? String(backup.createdAt).replace('T', ' ') : '时间未知';
+            const created = backup.createdAt ? String(backup.createdAt).replace('T', ' ') : 'Unknown date';
             const summary = backup.restorable
-              ? `${backup.monthCount || 0} 个月 · ${backup.reason || '未注明原因'} · 恢复时验真`
+              ? `${backup.monthCount || 0} ${(backup.monthCount || 0) === 1 ? 'month' : 'months'} · ${backup.reason || 'No reason given'} · Verified on restore`
               : (backup.kind === 'legacy-v1'
-                ? `旧版 v1 · 仅供人工回滚 · ${backup.reason || '未注明原因'}`
-                : `不可恢复 · ${backup.error || '清单损坏或属于未知存储格式'}`);
+                ? `Legacy v1 · Manual rollback only · ${backup.reason || 'No reason given'}`
+                : `Cannot restore · ${backup.error || 'Damaged manifest or unknown storage format'}`);
             const action = backup.restorable
-              ? `<button class="link" data-action="restore-backup" data-backup-id="${sharedModule.esc(backup.id)}">恢复此备份</button>`
+              ? `<button class="link" data-action="restore-backup" data-backup-id="${sharedModule.esc(backup.id)}">Restore Backup</button>`
               : '';
             return `<div class="data-row data-backup-row" data-backup-id="${sharedModule.esc(backup.id)}">
               <span class="data-month">${sharedModule.esc(created)}</span>
@@ -66,34 +66,34 @@
               ${action}
             </div>`;
           }).join('')
-          : '<p class="empty data-backup-empty">暂无可用备份</p>'}`;
+          : '<p class="empty data-backup-empty">No backups available</p>'}`;
         const assetCount = assetPortfolio && Array.isArray(assetPortfolio.items) ? assetPortfolio.items.length : 0;
         const assetHtml = assetPortfolio ? `<div class="data-row" data-portfolio="current">
-          <span class="data-month">资产管理</span>
-          <span class="data-tags"><i class="tag">${assetCount} 个资产条目</i><i class="tag">计算基数</i></span>
-          <span class="data-mark">当前资产</span>
+          <span class="data-month">Assets</span>
+          <span class="data-tags"><i class="tag">${assetCount} ${assetCount === 1 ? 'asset' : 'assets'}</i><i class="tag">Asset baseline</i></span>
+          <span class="data-mark">Current assets</span>
         </div>` : '';
         const annualHtml = annualYears.map((year) => {
           const tags = [];
-          if (state.annualBudgetsByYear[year]) tags.push('全年金额');
-          if (state.annualResultsByYear[year]) tags.push(state.annualResultsByYear[year].stale ? '全年结果待重算' : '全年结果');
+          if (state.annualBudgetsByYear[year]) tags.push('Annual amounts');
+          if (state.annualResultsByYear[year]) tags.push(state.annualResultsByYear[year].stale ? 'Annual result needs recalculation' : 'Annual result');
           return `<div class="data-row" data-year="${sharedModule.esc(year)}">
-            <span class="data-month">${sharedModule.esc(year)} 年</span>
+            <span class="data-month">${sharedModule.esc(year)}</span>
             <span class="data-tags">${tags.map((tag) => `<i class="tag">${sharedModule.esc(tag)}</i>`).join('')}</span>
-            <span class="data-mark">全年预算</span>
+            <span class="data-mark">Annual Budget</span>
           </div>`;
         }).join('');
         const monthlyHtml = list.map((month) => {
           const entity = state.monthsByKey[month];
           const tags = [];
-          if (service.hasItineraryMonth(month)) tags.push('行程');
-          if (entity) tags.push('计算选项', '标准快照');
-          if (entity && entity.result) tags.push(entity.result.stale ? '结果待重算' : '计算结果');
-          if (entity && entity.subscriptions && entity.subscriptions.items.length) tags.push('订阅项目');
-          if (rateMonths.includes(month)) tags.push('汇率数据');
-          const current = month === monthlyModule.monthKey() ? '<span class="data-mark">（当前月）</span>' : '';
+          if (service.hasItineraryMonth(month)) tags.push('Itinerary');
+          if (entity) tags.push('Options', 'Saved standards');
+          if (entity && entity.result) tags.push(entity.result.stale ? 'Result needs recalculation' : 'Budget result');
+          if (entity && entity.subscriptions && entity.subscriptions.items.length) tags.push('Subscriptions');
+          if (rateMonths.includes(month)) tags.push('Exchange rates');
+          const current = month === monthlyModule.monthKey() ? '<span class="data-mark">(Current month)</span>' : '';
           const remove = entity
-            ? `<button class="link danger" data-action="del-month" data-month="${sharedModule.esc(month)}">删除该月</button>`
+            ? `<button class="link danger" data-action="del-month" data-month="${sharedModule.esc(month)}">Delete Month</button>`
             : '';
           return `<div class="data-row" data-month="${sharedModule.esc(month)}">
             <span class="data-month">${sharedModule.esc(month)}</span>
@@ -102,7 +102,7 @@
           </div>`;
         }).join('');
         const currentHtml = assetHtml + annualHtml + monthlyHtml;
-        listBox.innerHTML = `${currentHtml ? '<div class="data-section-title">当前权威数据</div>' + currentHtml : ''}${backupHtml}`;
+        listBox.innerHTML = `${currentHtml ? '<div class="data-section-title">Current Saved Data</div>' + currentHtml : ''}${backupHtml}`;
       }
 
       function closeDataManager() {
@@ -110,22 +110,22 @@
       }
 
       async function uploadAllData() {
-        if (!window.confirm('确定保存并上传权威用户数据吗？\n\n将上传 global.json、months/*.json 与 defaults.json；不会上传汇率缓存或本机迁移归档。')) return;
+        if (!window.confirm('Save and upload your current budget data?\n\nThis uploads global.json, months/*.json, and defaults.json. Exchange rate caches and local migration archives are excluded.')) return;
         const button = sharedModule.$('#btn-data-upload');
         const status = sharedModule.$('#data-upload-status');
         if (button) button.disabled = true;
-        feedbackModule.setLoading(true, '正在保存并上传预算数据…');
+        feedbackModule.setLoading(true, 'Saving and uploading budget data…');
         try {
-          if (!(await persistenceModule.persist('now'))) throw new Error('本地实体尚未可靠保存');
-          if (status) status.textContent = '本地数据已保存，正在提交并推送…';
+          if (!(await persistenceModule.persist('now'))) throw new Error('The app could not confirm that the local data was saved.');
+          if (status) status.textContent = 'Local data saved. Committing and pushing…';
           const result = await apiModule.api('/api/data/upload', {
             method: 'POST', body: { user_confirmed: true }, timeout: 180000,
           });
-          const message = `${result.message}（${result.remote}/${result.branch}，${result.commit}）`;
+          const message = `${result.message} (${result.remote}/${result.branch}, ${result.commit})`;
           if (status) status.textContent = message;
           feedbackModule.toast(message, 'success');
         } catch (err) {
-          const message = `上传失败：${err.message}`;
+          const message = `Upload failed. ${err.message}`;
           if (status) status.textContent = message;
           feedbackModule.toast(message, 'error');
         } finally {
@@ -136,14 +136,14 @@
 
       async function restoreBackup(backupId) {
         if (!currentBackupToken) {
-          feedbackModule.toast('无法取得当前数据令牌，请重新打开数据管理后再试', 'error');
+          feedbackModule.toast('Could not verify the current data version. Reopen Data Management and try again.', 'error');
           return;
         }
         if (!window.confirm(
-          '确定用这个不可变备份替换当前全部月份、年度、资产与默认配置吗？\n\n'
-          + '当前有效数据会先建立新的恢复前备份；尚未保存的页面修改会被放弃。恢复后页面将重新加载。',
+          'Replace all current months, annual budgets, assets, and default settings with this backup?\n\n'
+          + 'This first backs up your current saved data, discards unsaved edits, and reloads the page after restoring.',
         )) return;
-        feedbackModule.setLoading(true, '正在校验并恢复备份…');
+        feedbackModule.setLoading(true, 'Verifying and restoring the backup…');
         try {
           const result = await apiModule.api('/api/backups/restore', {
             method: 'POST',
@@ -154,10 +154,10 @@
             },
             timeout: 30000,
           });
-          feedbackModule.toast(`已恢复 ${result.months || 0} 个月份，正在重新加载`, 'success');
+          feedbackModule.toast(`Restored ${result.months || 0} ${(result.months || 0) === 1 ? 'month' : 'months'}. Reloading…`, 'success');
           window.location.reload();
         } catch (err) {
-          feedbackModule.toast(`恢复失败：${err.message}；当前权威数据未被替换`, 'error');
+          feedbackModule.toast(`Restore failed. Your saved data is still available. ${err.message}`, 'error');
           await service.openDataManager();
         } finally {
           feedbackModule.setLoading(false);
@@ -183,11 +183,11 @@
 
       async function deleteMonthData(month) {
         if (!state.monthsByKey[month]) return;
-        if (!window.confirm(`确定删除 ${month} 的完整月份实体吗？删除前服务端会通过修订号确认没有并发修改。`)) return;
+        if (!window.confirm(`Delete all saved data for ${month}? The server checks for concurrent edits before deleting.`)) return;
         try {
           await persistenceModule.deleteMonth(month);
         } catch (err) {
-          feedbackModule.toast(`删除 ${month} 失败：${err.message}`, 'error');
+          feedbackModule.toast(`Could not delete ${month}. ${err.message}`, 'error');
           return;
         }
         let ratesDeleted = true;
@@ -199,18 +199,18 @@
         if (month === monthlyModule.monthKey()) service.resetCurrentMonthView();
         await service.openDataManager();
         feedbackModule.toast(
-          ratesDeleted ? `已删除 ${month} 的完整月份实体` : `${month} 已删除，但汇率缓存删除失败`,
+          ratesDeleted ? `Deleted saved data for ${month}.` : `Deleted ${month}. The exchange rate cache could not be cleared.`,
           ratesDeleted ? 'success' : 'warn',
         );
       }
 
       async function clearAllData() {
-        if (!window.confirm('确定清空所有保存的数据吗？服务端会先创建不可变备份，再原子移除全部月份、年度与资产状态。')) return;
+        if (!window.confirm('Clear all saved data? The server first creates a backup, then removes all months, annual budgets, and assets in a single operation.')) return;
         try {
           clearTimeout(persistenceModule.runtime.persistTimer);
           await persistenceModule.clearAll();
         } catch (err) {
-          feedbackModule.toast(`清空失败：${err.message}；服务器与页面数据均未改动`, 'error');
+          feedbackModule.toast(`Could not clear saved data. ${err.message}`, 'error');
           return;
         }
         let ratesError = null;
@@ -227,7 +227,7 @@
         analysisModule.renderAnalysis();
         service.closeDataManager();
         feedbackModule.toast(
-          ratesError ? `权威状态已清空，但汇率缓存删除失败：${ratesError.message}` : '已备份并清空全部保存数据',
+          ratesError ? `Saved data cleared. The exchange rate cache could not be cleared. ${ratesError.message}` : 'Backed up and cleared all saved data.',
           ratesError ? 'warn' : 'success',
         );
       }

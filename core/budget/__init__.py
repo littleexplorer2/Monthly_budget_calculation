@@ -1,4 +1,4 @@
-"""预算计算模块的公共接口。"""
+"""Public interface for budget calculations."""
 
 from .annual import calculate_annual_budget, normalize_annual_amounts
 from .monthly import calculate_travel_budget

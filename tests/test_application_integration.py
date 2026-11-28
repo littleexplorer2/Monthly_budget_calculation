@@ -1,7 +1,7 @@
-"""HTTP 装配集成测试：固定行情、临时项目数据树，禁止真实网络。
+"""Test the HTTP assembly with fixed exchange rates and a temporary project data tree.
 
-直接运行 ASGI 应用，不要求额外安装 httpx，也不启动 HTTP 服务。所有可写路径都指向
-项目 .scratch 下的临时副本；不读取真实用户数据来构造断言。
+Call the ASGI application directly without a separate HTTP server or httpx.
+All writable paths point into .scratch and all assertions use synthetic data.
 """
 
 import asyncio
@@ -33,13 +33,13 @@ STANDARDS = {
     "fixed": {"Mainland": {"CNY": 50.0, "USD": 10.0}, "Overseas": {"CNY": 1.0}},
     "travel": {"Shanghai": {"CNY": {"daily": 20.0, "once": 30.0}}},
     "extra": {"CNY": 0.0, "USD": 5.0, "HKD": 0.0},
-    "location_names": {"Shenzhen": "定居甲", "Shanghai": "旅居乙"},
-    "currency_names": {"USD": "测试美元"},
+    "location_names": {"Shenzhen": "Sample Residence", "Shanghai": "Sample Travel Location"},
+    "currency_names": {"USD": "Test US Dollar"},
 }
 
 
 async def _request_asgi(method, target, payload=None, extra_headers=None):
-    """执行真实路由、请求模型、错误映射及 JSON 编码，无网络传输。"""
+    """Exercise real routing, validation, error mapping, and JSON encoding without network transport."""
     parsed = urlsplit(target)
     request_body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else b""
     messages = []
@@ -122,21 +122,21 @@ class ApplicationIntegrationTests(unittest.TestCase):
             provider.yf, "download", side_effect=self._fixture_download,
         ))
         self.stack.enter_context(mock.patch.object(
-            provider.yf, "Ticker", side_effect=AssertionError("测试不得使用 Yahoo 备援网络"),
+            provider.yf, "Ticker", side_effect=AssertionError("Unexpected Yahoo fallback network call"),
         ))
-        # Windows asyncio 创建内部唤醒 socketpair；先创建事件循环，之后所有请求
-        # 的 socket.connect 都被拒绝，不需要给外部 HTTP 留网络例外。
+        # Windows asyncio uses an internal wakeup socket pair. Create the event loop
+        # before rejecting socket.connect for all requests.
         self.loop = asyncio.new_event_loop()
         self.stack.callback(self.loop.close)
-        self.stack.enter_context(mock.patch("socket.create_connection", side_effect=AssertionError("测试禁止网络")))
-        self.stack.enter_context(mock.patch("socket.socket.connect", side_effect=AssertionError("测试禁止网络")))
+        self.stack.enter_context(mock.patch("socket.create_connection", side_effect=AssertionError("Unexpected network call")))
+        self.stack.enter_context(mock.patch("socket.socket.connect", side_effect=AssertionError("Unexpected network call")))
 
     @staticmethod
     def _fixture_download(ticker, **kwargs):
         if ticker != "USDCNY=X":
-            raise AssertionError(f"未声明的行情依赖：{ticker}")
-        # 两个不同年份的哨兵记录必须被排除。有效交易日是周四和下周一，
-        # 月度使用 4 / 9 的开收盘均值，年度只使用 6 / 8 的 Close。
+            raise AssertionError(f"Unexpected rate dependency {ticker}")
+        # Exclude both cross-year sentinel records. Thursday and the following Monday
+        # use Open/Close means 4 and 9 for monthly rates and Closes 6 and 8 for annual rates.
         return pd.DataFrame(
             {"Open": [999.0, 2.0, 10.0, 999.0], "Close": [999.0, 6.0, 8.0, 999.0]},
             index=pd.to_datetime(["2024-12-31", "2025-01-02", "2025-01-06", "2026-01-01"]),
@@ -193,11 +193,11 @@ class ApplicationIntegrationTests(unittest.TestCase):
         zero["standards"]["variable"]["Shenzhen"]["CNY"] = 1e308
         saved = self.request("PUT", path, {"base_revision": zero["revision"], "data": zero})
         invalid = self.request("POST", path + "/calculate", {"base_revision": saved["revision"]}, status=400)
-        self.assertIn("有限", invalid["error"]["message"])
+        self.assertIn("finite", invalid["error"]["message"])
         self.assertTrue(state_v2.load_month("2025-01")["result"]["stale"])
 
     def test_cny_identity_does_not_read_existing_currency_cache(self):
-        with mock.patch.object(rates_service, "_load_rates_month_file", side_effect=AssertionError("缓存不应被读取")):
+        with mock.patch.object(rates_service, "_load_rates_month_file", side_effect=AssertionError("Unexpected cache read")):
             result = rates_service._fetch_rates_parallel(["CNY"], "2025-01-01", "2025-01-31")
         self.assertTrue((result["CNY"] == 1).all())
         self.download.assert_not_called()
@@ -248,7 +248,7 @@ class ApplicationIntegrationTests(unittest.TestCase):
         }
         month_data["options"].update({"region": "Mainland", "includeTravel": True})
         month_data["subscriptions"]["items"] = [{
-            "id": "test-usd", "name": "测试订阅", "currency": "USD",
+            "id": "test-usd", "name": "Test Subscription", "currency": "USD",
             "cycle": "monthly", "amount": 15.0, "included": True,
             "includeByDefault": True,
             "appliesTo": {"Mainland": True, "Overseas": True},
@@ -264,7 +264,7 @@ class ApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(result["summary"]["可变费用合计(人民币)"], 360.0)
         self.assertEqual(result["summary"]["总预算(人民币)"], round(390.0 + 15 * monthly_average, 2))
         self.assertEqual(result["extra_details"], [])
-        self.assertNotIn("rates", result, "月度计算响应不再携带已删除图表模块的原始序列")
+        self.assertNotIn("rates", result, "Monthly results omit the removed chart's raw series")
         self.assertEqual(result["rate_source"], {
             "kind": "current_month",
             "requested_month": "2025-01",
@@ -304,7 +304,7 @@ class ApplicationIntegrationTests(unittest.TestCase):
             with self.subTest(itinerary=label):
                 compatible = functions.calculate_travel_budget(rows, "Mainland", 2025, 1)
                 self.assertEqual(compatible["daily_details"], result["daily_details"])
-        self.assertEqual(self.download.call_count, 1)  # facade 下载编排复用本次测试的内存缓存。
+        self.assertEqual(self.download.call_count, 1)  # The facade reuses this test's process cache.
 
     def test_missing_month_is_a_404_and_read_does_not_create_it(self):
         body = self.request("GET", "/api/months/2025-02", status=404)
@@ -380,7 +380,7 @@ class ApplicationIntegrationTests(unittest.TestCase):
         month_bytes = month_path.read_bytes()
         month_mtime = month_path.stat().st_mtime_ns
         payload = copy.deepcopy(STANDARDS)
-        payload["location_names"]["Shenzhen"] = "更新后的定居地"
+        payload["location_names"]["Shenzhen"] = "Updated Residence"
         payload["base_revision"] = initial["defaults_revision"]
         saved = self.request("POST", "/api/defaults", payload)
         self.assertEqual(month_path.read_bytes(), month_bytes)
@@ -390,8 +390,8 @@ class ApplicationIntegrationTests(unittest.TestCase):
         self.assertNotEqual(saved["defaults_revision"], initial["defaults_revision"])
         self.assertEqual(self.request("GET", "/api/meta"), saved)
         location = next(row for row in saved["locations"] if row["key"] == "Shenzhen")
-        self.assertEqual(location["name"], "更新后的定居地")
-        self.assertEqual(saved["currency_names"]["USD"], "测试美元")
+        self.assertEqual(location["name"], "Updated Residence")
+        self.assertEqual(saved["currency_names"]["USD"], "Test US Dollar")
         persisted = self.defaults_path.read_bytes()
         conflict = self.request("POST", "/api/defaults", payload, status=409)
         self.assertEqual(conflict["error"]["code"], "DEFAULTS_CONFLICT")
@@ -428,7 +428,7 @@ class ApplicationIntegrationTests(unittest.TestCase):
             with self.subTest(method=method):
                 failure = self.request(method, "/api/global", payload, status=400)
                 self.assertEqual(failure["error"]["code"], "BAD_REQUEST")
-                self.assertIn("JSON 文件无法读取或已损坏", failure["error"]["message"])
+                self.assertIn("is unreadable or corrupt", failure["error"]["message"])
                 self.assertEqual(self.global_path.read_bytes(), broken)
 
 

@@ -2,10 +2,10 @@ from application.contracts import service as contracts_service
 from application.rates import service as rates_service
 import core.rates as core_rates
 # -*- coding: utf-8 -*-
-"""汇率缓存删除接口的边界校验回归测试。
+"""Regression tests for validating exchange rate cache deletion requests.
 
-所有写入和删除都在 TemporaryDirectory 中完成；测试不依赖也不改动
-项目 data/**/*.json。
+All writes and deletions happen in TemporaryDirectory.
+The project data directory is outside these tests.
 """
 import tempfile
 import unittest
@@ -17,14 +17,14 @@ from unittest import mock
 class RateCacheDeleteValidationTests(unittest.TestCase):
     def test_invalid_later_month_cannot_partially_delete_or_purge(self):
         invalid_months = (
-            ("2026x09", "月份格式无效"),  # 切片解析曾会错误接受非连字符分隔符
-            ("2026-9", "月份格式无效"),
-            ("2026-09 ", "月份格式无效"),
-            ("２０２６-09", "月份格式无效"),
-            ("2026-00", "月份格式无效"),
-            ("2026-13", "月份格式无效"),
-            ("1999-09", "年份超出支持范围"),
-            ("2101-09", "年份超出支持范围"),
+            ("2026x09", "Invalid month format"),  # Slicing alone accepted an invalid separator.
+            ("2026-9", "Invalid month format"),
+            ("2026-09 ", "Invalid month format"),
+            ("２０２６-09", "Invalid month format"),
+            ("2026-00", "Invalid month format"),
+            ("2026-13", "Invalid month format"),
+            ("1999-09", "outside the supported range"),
+            ("2101-09", "outside the supported range"),
         )
         for invalid, message in invalid_months:
             with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as temp:

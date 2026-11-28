@@ -1,7 +1,7 @@
-"""v1 归档解析与迁移辅助。
+"""Parse legacy v1 archives and normalize shared state fields.
 
-生产 HTTP/前端不再有旧聚合写管线；v2 运行时入口只在
-``application.state.v2``。这里仅保留 v1 迁移解析及 v2 子文档复用的严格规范化函数。
+The application.state.v2 module owns the runtime persistence pipeline.
+This module parses v1 migration input and normalizes fields reused by v2 documents.
 """
 
 from __future__ import annotations
@@ -43,36 +43,36 @@ def _empty_app_state() -> dict:
 
 
 def _compact_results_map(results: dict) -> dict:
-    """去掉汇率明细，避免 app-state.json 过大、Safari 也无法用 localStorage 扛住。"""
+    """Remove detailed rates to fit app-state.json and Safari localStorage limits."""
     out = {}
     if not isinstance(results, dict):
-        raise ValueError("resultsByMonth 必须是对象")
+        raise ValueError("resultsByMonth must be an object")
     for raw_key, val in results.items():
         key = _month_state_key(raw_key, "resultsByMonth")
         if not isinstance(val, dict):
-            raise ValueError(f"resultsByMonth.{key} 必须是对象")
+            raise ValueError(f"resultsByMonth.{key} must be an object")
         out[key] = {k: v for k, v in val.items() if k not in ("rates", "rates_dict")}
     return out
 
 
 
 def _normalize_annual_budgets(raw: dict | None) -> dict:
-    """严格规范全年输入；旧 app-state 缺少该字段时自然返回空对象。"""
+    """Validate annual budget inputs. A missing v1 field becomes an empty object."""
     out: dict[str, dict[str, float]] = {}
     if raw is None:
         return out
     if not isinstance(raw, dict):
-        raise ValueError("annualBudgetsByYear 必须是对象")
+        raise ValueError("annualBudgetsByYear must be an object")
     for raw_year, raw_amounts in raw.items():
         year = str(raw_year)
         if not re.fullmatch(r"\d{4}", year) or not (2000 <= int(year) <= 2100):
-            raise ValueError(f"annualBudgetsByYear 年份无效：{raw_year!r}")
+            raise ValueError(f"annualBudgetsByYear has invalid year {raw_year!r}")
         if not isinstance(raw_amounts, dict):
-            raise ValueError(f"annualBudgetsByYear.{year} 必须是币种金额对象")
+            raise ValueError(f"annualBudgetsByYear.{year} must be an object mapping currencies to amounts")
         try:
             amounts = normalize_annual_amounts(raw_amounts, path=f"annualBudgetsByYear.{year}")
         except ValueError as exc:
-            raise ValueError(f"annualBudgetsByYear.{year}：{exc}") from exc
+            raise ValueError(f"Invalid annualBudgetsByYear.{year} ({exc})") from exc
         if amounts:
             out[year] = amounts
     return out
@@ -80,35 +80,35 @@ def _normalize_annual_budgets(raw: dict | None) -> dict:
 
 
 def _compact_annual_results(raw: dict | None) -> dict:
-    """严格校验全年结果并只保留紧凑摘要/明细。"""
+    """Validate annual results and retain a compact summary and details."""
     out = {}
     if raw is None:
         return out
     if not isinstance(raw, dict):
-        raise ValueError("annualResultsByYear 必须是对象")
+        raise ValueError("annualResultsByYear must be an object")
     for raw_year, result in raw.items():
         year = str(raw_year)
         if not re.fullmatch(r"\d{4}", year) or not (2000 <= int(year) <= 2100):
-            raise ValueError(f"annualResultsByYear 年份无效：{raw_year!r}")
+            raise ValueError(f"annualResultsByYear has invalid year {raw_year!r}")
         if not isinstance(result, dict):
-            raise ValueError(f"annualResultsByYear.{year} 必须是结果对象")
+            raise ValueError(f"annualResultsByYear.{year} must be a result object")
         compact = {
             key: value for key, value in result.items()
             if key not in ("rates", "rates_dict", "series")
         }
         if not compact:
-            raise ValueError(f"annualResultsByYear.{year} 不能是空结果")
+            raise ValueError(f"annualResultsByYear.{year} cannot be empty")
         result_year = compact.get("year")
         if result_year is not None and (
                 isinstance(result_year, bool) or not isinstance(result_year, int)
                 or result_year != int(year)):
-            raise ValueError(f"annualResultsByYear.{year}.year 必须与外层年份一致")
+            raise ValueError(f"annualResultsByYear.{year}.year must match the outer year")
         if "price_field" in compact and compact["price_field"] != "Close":
-            raise ValueError(f"annualResultsByYear.{year}.price_field 必须是 Close")
+            raise ValueError(f"annualResultsByYear.{year}.price_field must be Close")
         if ("non_trading_days" in compact
                 and compact["non_trading_days"] != "excluded"):
             raise ValueError(
-                f"annualResultsByYear.{year}.non_trading_days 必须是 excluded"
+                f"annualResultsByYear.{year}.non_trading_days must be excluded"
             )
 
         parsed_dates: dict[str, dt.date | None] = {}
@@ -118,74 +118,74 @@ def _compact_annual_results(raw: dict | None) -> dict:
                 parsed_dates[field] = None
                 continue
             if not isinstance(value, str):
-                raise ValueError(f"annualResultsByYear.{year}.{field} 必须是日期字符串")
+                raise ValueError(f"annualResultsByYear.{year}.{field} must be a date string")
             try:
                 parsed = dt.date.fromisoformat(value)
             except ValueError as exc:
                 raise ValueError(
-                    f"annualResultsByYear.{year}.{field} 日期无效"
+                    f"annualResultsByYear.{year}.{field} has an invalid date"
                 ) from exc
             if parsed.year != int(year):
-                raise ValueError(f"annualResultsByYear.{year}.{field} 年份不一致")
+                raise ValueError(f"annualResultsByYear.{year}.{field} must be in the selected year")
             parsed_dates[field] = parsed
         start_date = parsed_dates["start_date"]
         requested_through = parsed_dates["requested_through"]
         observed_through = parsed_dates["observed_through"]
         if start_date is not None and start_date != dt.date(int(year), 1, 1):
-            raise ValueError(f"annualResultsByYear.{year}.start_date 必须是当年 01-01")
+            raise ValueError(f"annualResultsByYear.{year}.start_date must be January 1 of that year")
         if start_date and requested_through and requested_through < start_date:
-            raise ValueError(f"annualResultsByYear.{year} 日期范围顺序无效")
+            raise ValueError(f"annualResultsByYear.{year} has an invalid date range order")
         if observed_through and start_date and observed_through < start_date:
-            raise ValueError(f"annualResultsByYear.{year}.observed_through 早于开始日期")
+            raise ValueError(f"annualResultsByYear.{year}.observed_through is earlier than the start date")
         if observed_through and requested_through and observed_through > requested_through:
-            raise ValueError(f"annualResultsByYear.{year}.observed_through 超出请求范围")
+            raise ValueError(f"annualResultsByYear.{year}.observed_through is outside the requested range")
         summary = compact.get("summary")
         details = compact.get("details")
         if not isinstance(summary, dict):
-            raise ValueError(f"annualResultsByYear.{year}.summary 必须是对象")
+            raise ValueError(f"annualResultsByYear.{year}.summary must be an object")
         total = summary.get("全年预算合计(人民币)")
         if (isinstance(total, bool) or not isinstance(total, (int, float))
                 or not (-sys.float_info.max <= total <= sys.float_info.max) or float(total) < 0):
             raise ValueError(
-                f"annualResultsByYear.{year}.summary.全年预算合计(人民币) 必须是非负有限数字"
+                f"The annual budget total in annualResultsByYear.{year}.summary must be a non-negative finite number"
             )
         if not isinstance(details, list):
-            raise ValueError(f"annualResultsByYear.{year}.details 必须是数组")
+            raise ValueError(f"annualResultsByYear.{year}.details must be an array")
         seen_currencies: set[str] = set()
         detail_total = 0.0
         for index, row in enumerate(details):
             path = f"annualResultsByYear.{year}.details[{index}]"
             if not isinstance(row, dict):
-                raise ValueError(f"{path} 必须是对象")
+                raise ValueError(f"{path} must be an object")
             currency = row.get("currency")
             if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{2,6}", currency):
-                raise ValueError(f"{path}.currency 无效")
+                raise ValueError(f"{path}.currency is invalid")
             if currency in seen_currencies:
-                raise ValueError(f"{path}.currency 重复：{currency}")
+                raise ValueError(f"{path}.currency duplicates {currency}")
             seen_currencies.add(currency)
             for field in ("amount", "cny_amount"):
                 value = row.get(field)
                 if (isinstance(value, bool) or not isinstance(value, (int, float))
                         or not (-sys.float_info.max <= value <= sys.float_info.max) or float(value) < 0):
-                    raise ValueError(f"{path}.{field} 必须是非负有限数字")
+                    raise ValueError(f"{path}.{field} must be a non-negative finite number")
             rate = row.get("average_rate")
             if rate is None:
                 if float(row["amount"]) != 0:
-                    raise ValueError(f"{path}.average_rate 缺失")
+                    raise ValueError(f"{path}.average_rate is missing")
                 expected_cny = 0.0
             elif (isinstance(rate, bool) or not isinstance(rate, (int, float))
                   or not (-sys.float_info.max <= rate <= sys.float_info.max) or float(rate) <= 0):
-                raise ValueError(f"{path}.average_rate 必须是正有限数字")
+                raise ValueError(f"{path}.average_rate must be a positive finite number")
             else:
                 expected_cny = round(float(row["amount"]) * float(rate), 2)
             if not math.isclose(
                     float(row["cny_amount"]), expected_cny,
                     rel_tol=0.0, abs_tol=1e-9):
-                raise ValueError(f"{path}.cny_amount 与金额乘年平均汇率不一致")
+                raise ValueError(f"{path}.cny_amount must equal the amount times the average annual exchange rate")
             detail_total += float(row["cny_amount"])
             if not math.isfinite(detail_total):
                 raise ValueError(
-                    f"annualResultsByYear.{year}.details 人民币金额合计超出有限数范围"
+                    f"The CNY total in annualResultsByYear.{year}.details exceeds the finite numeric range"
                 )
 
             observation_count = row.get("observation_count")
@@ -193,7 +193,7 @@ def _compact_annual_results(raw: dict | None) -> dict:
                     isinstance(observation_count, bool)
                     or not isinstance(observation_count, int)
                     or observation_count < 0):
-                raise ValueError(f"{path}.observation_count 必须是非负整数")
+                raise ValueError(f"{path}.observation_count must be a non-negative integer")
             row_dates = {}
             for field in ("first_date", "last_date"):
                 value = row.get(field)
@@ -201,28 +201,28 @@ def _compact_annual_results(raw: dict | None) -> dict:
                     row_dates[field] = None
                     continue
                 if not isinstance(value, str):
-                    raise ValueError(f"{path}.{field} 必须是日期字符串或 null")
+                    raise ValueError(f"{path}.{field} must be a date string or null")
                 try:
                     parsed = dt.date.fromisoformat(value)
                 except ValueError as exc:
-                    raise ValueError(f"{path}.{field} 日期无效") from exc
+                    raise ValueError(f"{path}.{field} has an invalid date") from exc
                 if parsed.year != int(year):
-                    raise ValueError(f"{path}.{field} 年份不一致")
+                    raise ValueError(f"{path}.{field} must be in the selected year")
                 row_dates[field] = parsed
             if row_dates["first_date"] and row_dates["last_date"]:
                 if row_dates["first_date"] > row_dates["last_date"]:
-                    raise ValueError(f"{path} 行情日期范围顺序无效")
+                    raise ValueError(f"{path} has an invalid exchange rate date range order")
                 if start_date and row_dates["first_date"] < start_date:
-                    raise ValueError(f"{path}.first_date 超出全年范围")
+                    raise ValueError(f"{path}.first_date is outside the annual range")
                 if requested_through and row_dates["last_date"] > requested_through:
-                    raise ValueError(f"{path}.last_date 超出请求范围")
+                    raise ValueError(f"{path}.last_date is outside the requested range")
         expected_total = round(detail_total, 2)
         if not math.isclose(float(total), expected_total, rel_tol=0.0, abs_tol=1e-9):
             raise ValueError(
-                f"annualResultsByYear.{year}.summary.全年预算合计(人民币) 与明细合计不一致"
+                f"The annual budget total in annualResultsByYear.{year}.summary does not match the sum of its details"
             )
         if "errors" in compact and not isinstance(compact["errors"], dict):
-            raise ValueError(f"annualResultsByYear.{year}.errors 必须是对象")
+            raise ValueError(f"annualResultsByYear.{year}.errors must be an object")
         out[year] = compact
     return out
 
@@ -236,7 +236,7 @@ def _month_state_key(raw_month, field: str) -> str:
     month = str(raw_month)
     match = re.fullmatch(r"(\d{4})-(\d{2})", month)
     if not match or not (2000 <= int(match.group(1)) <= 2100) or not (1 <= int(match.group(2)) <= 12):
-        raise ValueError(f"{field} 月份无效：{raw_month!r}")
+        raise ValueError(f"{field} has an invalid month ({raw_month!r})")
     return month
 
 
@@ -244,29 +244,29 @@ def _state_amount(value, path: str, *, positive: bool = False) -> float:
     if (isinstance(value, bool) or not isinstance(value, (int, float))
             or not (-sys.float_info.max <= value <= sys.float_info.max)
             or (float(value) <= 0 if positive else float(value) < 0)):
-        qualifier = "正有限数字" if positive else "非负有限数字"
-        raise ValueError(f"{path} 必须是{qualifier}")
+        qualifier = "a positive finite number" if positive else "a non-negative finite number"
+        raise ValueError(f"{path} must be {qualifier}")
     return float(value)
 
 
 def _state_text(value, path: str, *, max_length: int = 120) -> str:
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > max_length:
-        raise ValueError(f"{path} 必须是 1-{max_length} 个字符的非空字符串")
+        raise ValueError(f"{path} must be a nonempty string with 1 to {max_length} characters")
     return value.strip()
 
 
 def _state_item_id(value, path: str) -> str:
     if not isinstance(value, str) or not _STATE_ID_PATTERN.fullmatch(value):
-        raise ValueError(f"{path} 必须是 1-64 位字母、数字或 . _ : -")
+        raise ValueError(f"{path} must be 1 to 64 letters, digits, or characters from . _ : -")
     return value
 
 
 def _normalize_subscriptions(raw: dict | None) -> dict:
-    """校验逐月订阅快照；空对象保留为本次删除使用的墓碑。"""
+    """Validate monthly subscriptions, treating an empty object as a deletion marker."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ValueError("subscriptionsByMonth 必须是对象")
+        raise ValueError("subscriptionsByMonth must be an object")
     out = {}
     for raw_month, raw_snapshot in raw.items():
         month = _month_state_key(raw_month, "subscriptionsByMonth")
@@ -275,26 +275,26 @@ def _normalize_subscriptions(raw: dict | None) -> dict:
             out[month] = {}
             continue
         if not isinstance(raw_snapshot, dict):
-            raise ValueError(f"{path} 必须是对象")
+            raise ValueError(f"{path} must be an object")
         unknown = set(raw_snapshot) - {"items", "retiredIds"}
         if unknown:
-            raise ValueError(f"{path} 包含未知字段：{', '.join(sorted(unknown))}")
+            raise ValueError(f"{path} contains unknown fields: {', '.join(sorted(unknown))}")
         raw_items = raw_snapshot.get("items")
         if not isinstance(raw_items, list):
-            raise ValueError(f"{path}.items 必须是数组")
+            raise ValueError(f"{path}.items must be an array")
         if len(raw_items) > 500:
-            raise ValueError(f"{path}.items 最多保存 500 项")
+            raise ValueError(f"{path}.items can contain up to 500 entries")
         raw_retired_ids = raw_snapshot.get("retiredIds", [])
         if not isinstance(raw_retired_ids, list):
-            raise ValueError(f"{path}.retiredIds 必须是数组")
+            raise ValueError(f"{path}.retiredIds must be an array")
         if len(raw_retired_ids) > 500:
-            raise ValueError(f"{path}.retiredIds 最多保存 500 项")
+            raise ValueError(f"{path}.retiredIds can contain up to 500 entries")
         retired_ids = []
         seen_retired_ids = set()
         for index, raw_id in enumerate(raw_retired_ids):
             item_id = _state_item_id(raw_id, f"{path}.retiredIds[{index}]")
             if item_id in seen_retired_ids:
-                raise ValueError(f"{path}.retiredIds[{index}] 重复：{item_id}")
+                raise ValueError(f"{path}.retiredIds[{index}] duplicates {item_id}")
             seen_retired_ids.add(item_id)
             retired_ids.append(item_id)
         items = []
@@ -302,29 +302,29 @@ def _normalize_subscriptions(raw: dict | None) -> dict:
         for index, raw_item in enumerate(raw_items):
             item_path = f"{path}.items[{index}]"
             if not isinstance(raw_item, dict):
-                raise ValueError(f"{item_path} 必须是对象")
+                raise ValueError(f"{item_path} must be an object")
             unknown = set(raw_item) - {
                 "id", "name", "currency", "cycle", "amount",
                 "included", "includeByDefault", "appliesTo",
             }
             if unknown:
-                raise ValueError(f"{item_path} 包含未知字段：{', '.join(sorted(unknown))}")
+                raise ValueError(f"{item_path} contains unknown fields: {', '.join(sorted(unknown))}")
             item_id = _state_item_id(raw_item.get("id"), f"{item_path}.id")
             if item_id in seen_ids:
-                raise ValueError(f"{item_path}.id 重复：{item_id}")
+                raise ValueError(f"{item_path}.id duplicates {item_id}")
             seen_ids.add(item_id)
             currency = raw_item.get("currency")
             if not isinstance(currency, str) or currency not in _MANAGED_CURRENCIES:
-                raise ValueError(f"{item_path}.currency 仅支持 CNY / HKD / USD")
+                raise ValueError(f"{item_path}.currency must be CNY, HKD, or USD")
             cycle = raw_item.get("cycle")
             if cycle not in ("monthly", "yearly"):
-                raise ValueError(f"{item_path}.cycle 必须是 monthly 或 yearly")
+                raise ValueError(f"{item_path}.cycle must be monthly or yearly")
             included = raw_item.get("included")
             include_by_default = raw_item.get("includeByDefault")
             if not isinstance(included, bool):
-                raise ValueError(f"{item_path}.included 必须是布尔值")
+                raise ValueError(f"{item_path}.included must be a Boolean")
             if not isinstance(include_by_default, bool):
-                raise ValueError(f"{item_path}.includeByDefault 必须是布尔值")
+                raise ValueError(f"{item_path}.includeByDefault must be a Boolean")
             applies_to = app_contracts.normalize_subscription_applies_to(
                 raw_item, f"{item_path}.appliesTo",
             )
@@ -341,62 +341,62 @@ def _normalize_subscriptions(raw: dict | None) -> dict:
         overlap = seen_ids & seen_retired_ids
         if overlap:
             raise ValueError(
-                f"{path}.retiredIds 不能包含仍在 items 中的项目：{sorted(overlap)[0]}"
+                f"{path}.retiredIds cannot contain an ID still present in items ({sorted(overlap)[0]})"
             )
         out[month] = {"items": items, "retiredIds": retired_ids}
     return out
 
 
 def _normalize_asset_calculation_base(raw, path: str) -> dict:
-    """把旧版纯 CNY 数值单向规范为 CNY/HKD/USD 基数组合。"""
+    """Normalize a legacy CNY-only baseline to a CNY, HKD, and USD object."""
     if isinstance(raw, dict):
         unknown = set(raw) - _MANAGED_CURRENCIES
         if unknown:
-            raise ValueError(f"{path} 包含未知币种：{', '.join(sorted(unknown))}")
+            raise ValueError(f"{path} contains unknown currencies: {', '.join(sorted(unknown))}")
         base = {
             currency: _state_amount(raw.get(currency, 0), f"{path}.{currency}")
             for currency in ("CNY", "HKD", "USD")
         }
         if not any(value > 0 for value in base.values()):
-            raise ValueError(f"{path} 至少一种币种必须大于 0")
+            raise ValueError(f"{path} must be greater than zero for at least one currency")
         return base
     legacy_cny = _state_amount(raw, path, positive=True)
     return {"CNY": legacy_cny, "HKD": 0.0, "USD": 0.0}
 
 
 def _normalize_asset_portfolios(raw: dict | None) -> dict:
-    """校验当前资产组合；计算基数支持三币种，旧数值按纯 CNY 兼容。"""
+    """Validate asset portfolios and keep legacy scalar baselines readable as CNY."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ValueError("assetPortfoliosById 必须是对象")
+        raise ValueError("assetPortfoliosById must be an object")
     out = {}
     for raw_portfolio_id, raw_portfolio in raw.items():
         portfolio_id = str(raw_portfolio_id)
         if portfolio_id != "current":
-            raise ValueError(f"assetPortfoliosById 组合标识无效：{portfolio_id!r}")
+            raise ValueError(f"assetPortfoliosById has invalid portfolio ID {portfolio_id!r}")
         path = f"assetPortfoliosById.{portfolio_id}"
         if raw_portfolio == {}:
             out[portfolio_id] = {}
             continue
         if not isinstance(raw_portfolio, dict):
-            raise ValueError(f"{path} 必须是对象")
+            raise ValueError(f"{path} must be an object")
         unknown = set(raw_portfolio) - {"calculationBase", "rates", "items"}
         if unknown:
-            raise ValueError(f"{path} 包含未知字段：{', '.join(sorted(unknown))}")
+            raise ValueError(f"{path} contains unknown fields: {', '.join(sorted(unknown))}")
         calculation_base = _normalize_asset_calculation_base(
             raw_portfolio.get("calculationBase"), f"{path}.calculationBase",
         )
         raw_rates = raw_portfolio.get("rates")
         if not isinstance(raw_rates, dict):
-            raise ValueError(f"{path}.rates 必须是对象")
+            raise ValueError(f"{path}.rates must be an object")
         unknown_rates = set(raw_rates) - _MANAGED_CURRENCIES
         if unknown_rates:
-            raise ValueError(f"{path}.rates 包含未知币种：{', '.join(sorted(unknown_rates))}")
+            raise ValueError(f"{path}.rates contains unknown currencies: {', '.join(sorted(unknown_rates))}")
         cny_rate = raw_rates.get("CNY", 1)
         if (isinstance(cny_rate, bool) or not isinstance(cny_rate, (int, float))
                 or cny_rate != 1.0):
-            raise ValueError(f"{path}.rates.CNY 必须是 1")
+            raise ValueError(f"{path}.rates.CNY must be 1")
         rates = {"CNY": 1.0}
         for currency in ("HKD", "USD"):
             value = raw_rates.get(currency)
@@ -405,33 +405,33 @@ def _normalize_asset_portfolios(raw: dict | None) -> dict:
             )
         raw_items = raw_portfolio.get("items")
         if not isinstance(raw_items, list):
-            raise ValueError(f"{path}.items 必须是数组")
+            raise ValueError(f"{path}.items must be an array")
         if len(raw_items) > 500:
-            raise ValueError(f"{path}.items 最多保存 500 项")
+            raise ValueError(f"{path}.items can contain up to 500 entries")
         items = []
         seen_ids = set()
         for index, raw_item in enumerate(raw_items):
             item_path = f"{path}.items[{index}]"
             if not isinstance(raw_item, dict):
-                raise ValueError(f"{item_path} 必须是对象")
+                raise ValueError(f"{item_path} must be an object")
             unknown = set(raw_item) - {
                 "id", "kind", "location", "name", "purpose", "currency", "amount",
             }
             if unknown:
-                raise ValueError(f"{item_path} 包含未知字段：{', '.join(sorted(unknown))}")
+                raise ValueError(f"{item_path} contains unknown fields: {', '.join(sorted(unknown))}")
             item_id = _state_item_id(raw_item.get("id"), f"{item_path}.id")
             if item_id in seen_ids:
-                raise ValueError(f"{item_path}.id 重复：{item_id}")
+                raise ValueError(f"{item_path}.id duplicates {item_id}")
             seen_ids.add(item_id)
             kind = raw_item.get("kind")
             if kind not in ("cash", "term", "investment"):
-                raise ValueError(f"{item_path}.kind 必须是 cash、term 或 investment")
+                raise ValueError(f"{item_path}.kind must be cash, term, or investment")
             purpose = raw_item.get("purpose")
             if purpose not in ("spending", "reserve", "other"):
-                raise ValueError(f"{item_path}.purpose 必须是 spending、reserve 或 other")
+                raise ValueError(f"{item_path}.purpose must be spending, reserve, or other")
             currency = raw_item.get("currency")
             if not isinstance(currency, str) or currency not in _MANAGED_CURRENCIES:
-                raise ValueError(f"{item_path}.currency 仅支持 CNY / HKD / USD")
+                raise ValueError(f"{item_path}.currency must be CNY, HKD, or USD")
             items.append({
                 "id": item_id,
                 "kind": kind,
@@ -450,16 +450,16 @@ def _normalize_asset_portfolios(raw: dict | None) -> dict:
 
 
 def _normalize_overrides(raw: dict | None) -> dict:
-    """兼容读取旧月度快照，但不再让旧固定/额外预算进入运行时。"""
+    """Read legacy month snapshots and discard obsolete fixed and extra budget overrides."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ValueError("app-state.overridesByMonth 必须是对象")
+        raise ValueError("app-state.overridesByMonth must be an object")
     out = {}
     for raw_month, snapshot in raw.items():
         month = _month_state_key(raw_month, "overridesByMonth")
         if not isinstance(snapshot, dict):
-            raise ValueError(f"overridesByMonth.{month} 必须是对象")
+            raise ValueError(f"overridesByMonth.{month} must be an object")
         clean = dict(snapshot)
         for field in _LEGACY_FIXED_OVERRIDE_FIELDS:
             clean.pop(field, None)
@@ -473,7 +473,7 @@ def _normalize_app_state(raw: dict | None) -> dict:
     if raw is None:
         return state
     if not isinstance(raw, dict):
-        raise ValueError("app-state 根节点必须是对象")
+        raise ValueError("app-state must contain a top-level object")
     if isinstance(raw.get("version"), int) and not isinstance(raw.get("version"), bool):
         state["version"] = raw["version"]
     if isinstance(raw.get("updatedAt"), str):
@@ -481,25 +481,25 @@ def _normalize_app_state(raw: dict | None) -> dict:
     year, month = raw.get("year"), raw.get("month")
     if year is not None:
         if isinstance(year, bool) or not isinstance(year, int) or not (2000 <= year <= 2100):
-            raise ValueError("app-state.year 必须是 2000-2100 的整数或 null")
+            raise ValueError("app-state.year must be an integer from 2000 to 2100 or null")
         state["year"] = year
     if month is not None:
         if isinstance(month, bool) or not isinstance(month, int) or not (1 <= month <= 12):
-            raise ValueError("app-state.month 必须是 1-12 的整数或 null")
+            raise ValueError("app-state.month must be an integer from 1 to 12 or null")
         state["month"] = month
     for field in (
             "itineraryByMonth", "optionsByMonth", "overridesByMonth",
             "resultsByMonth", "subscriptionsByMonth", "annualBudgetsByYear",
             "annualResultsByYear", "assetPortfoliosById"):
         if field in raw and raw[field] is not None and not isinstance(raw[field], dict):
-            raise ValueError(f"app-state.{field} 必须是对象")
+            raise ValueError(f"app-state.{field} must be an object")
     val = raw.get("optionsByMonth")
     if isinstance(val, dict):
         options = {}
         for raw_month, month_options in val.items():
             month = _month_state_key(raw_month, "optionsByMonth")
             if not isinstance(month_options, dict):
-                raise ValueError(f"optionsByMonth.{month} 必须是对象")
+                raise ValueError(f"optionsByMonth.{month} must be an object")
             options[month] = dict(month_options)
         state["optionsByMonth"] = options
     state["overridesByMonth"] = _normalize_overrides(raw.get("overridesByMonth"))
@@ -513,7 +513,7 @@ def _normalize_app_state(raw: dict | None) -> dict:
 
 
 def _iter_days(start: str, end: str) -> list[str]:
-    """按日历日期枚举闭区间，避免时区/DST 把某一天算到另一个地点。"""
+    """Enumerate an inclusive calendar range independently of time zones and daylight saving."""
     try:
         cur = dt.date.fromisoformat(str(start).strip())
         last = dt.date.fromisoformat(str(end).strip())
