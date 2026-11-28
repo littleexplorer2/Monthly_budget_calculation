@@ -116,12 +116,6 @@
         if (button) button.disabled = true;
         feedbackModule.setLoading(true, '正在保存并上传预算数据…');
         try {
-          if (state.monthsByKey[monthlyModule.monthKey()]) {
-            monthlyModule.saveMonthOptions();
-            standardsModule.snapshotOverridesIntoState();
-            persistenceModule.markMonthDirty('options');
-            persistenceModule.markMonthDirty('standards');
-          }
           if (!(await persistenceModule.persist('now'))) throw new Error('本地实体尚未可靠保存');
           if (status) status.textContent = '本地数据已保存，正在提交并推送…';
           const result = await apiModule.api('/api/data/upload', {

@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from application.backups import service as backup_service
+from application.state import v2
 from application.lifecycle import service as lifecycle_service
 
 
@@ -23,7 +24,7 @@ class BackupServiceTests(unittest.TestCase):
             rates = data / "rates"
             rates.mkdir(parents=True)
             (data / "global.json").write_bytes(b'{"schemaVersion":2,"revision":10}\n')
-            (data / "defaults.json").write_bytes(b'{"fixed":{}}\n')
+            (data / "defaults.json").write_bytes(b'{"variable":{"Home":{"CNY":1}},"fixed":{"Mainland":{"CNY":1},"Overseas":{"CNY":1}}}\n')
             (rates / "2026-10.json").write_bytes(b'{"cache":true}\n')
             fixed_now = dt.datetime(
                 2026, 11, 1, 14, 15, 16, 123000,
@@ -39,6 +40,7 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.uuid, "uuid4", side_effect=tokens),
             ):
                 first = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="test-run", now=fixed_now,
                     state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                 )
@@ -47,6 +49,7 @@ class BackupServiceTests(unittest.TestCase):
 
                 (data / "global.json").write_bytes(b'{"schemaVersion":2,"revision":11}\n')
                 second = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="test-run", now=fixed_now,
                     state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                 )
@@ -82,6 +85,7 @@ class BackupServiceTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(ValueError, "拒绝备份损坏的 JSON"):
                     backup_service.create_data_backup(
+                        normalize_document=v2.normalize_snapshot_document,
                         reason="invalid-json",
                         state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                         retention="defer",
@@ -102,20 +106,24 @@ class BackupServiceTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (months / "2026-03.json").write_text(
-                '{"schemaVersion":2,"month":"2026-03"}\n', encoding="utf-8",
+                json.dumps({"schemaVersion": 2, "month": "2026-03", "createdAt": "2026-03-01",
+                            "createdFrom": {"kind": "defaults", "defaultsRevision": "0" * 64},
+                            "revision": 1, "updatedAt": "2026-03-01",
+                            "standards": v2.default_month_standards()}), encoding="utf-8",
             )
             with (
                 mock.patch.object(backup_service.app_config, "DATA_DIR", data),
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 snapshot = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="catalog-test",
                     state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                     retention="defer",
                 )
                 with (
                     mock.patch.object(
-                        backup_service, "_load_restore_snapshot",
+                        backup_service, "load_restore_snapshot",
                         side_effect=AssertionError("catalog must not load payload"),
                     ),
                     mock.patch.object(
@@ -141,6 +149,7 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 snapshot = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="pre-v1-to-v2-migration",
                     state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                     retention="defer",
@@ -166,12 +175,14 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 snapshot = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="before-clear", state_lock=threading.RLock(),
                     defaults_lock=threading.RLock(),
                 )
                 (data / "global.json").unlink()
                 (data / "defaults.json").write_text('{}\n', encoding="utf-8")
                 skipped = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="after-clear", state_lock=threading.RLock(),
                     defaults_lock=threading.RLock(),
                 )
@@ -194,6 +205,7 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 snapshot = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="retention-safety", state_lock=threading.RLock(),
                     defaults_lock=threading.RLock(),
                 )
@@ -215,20 +227,20 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 first = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="known-good", state_lock=threading.RLock(),
                     defaults_lock=threading.RLock(),
                 )
                 global_file.write_text('{"schemaVersion":2,"revision":2}\n', encoding="utf-8")
-                with mock.patch.object(
-                    backup_service, "_load_restore_snapshot", side_effect=ValueError("injected validation failure"),
-                ):
-                    with self.assertRaisesRegex(ValueError, "injected validation failure"):
-                        backup_service.create_data_backup(
-                            reason="unverified-new", state_lock=threading.RLock(),
-                            defaults_lock=threading.RLock(),
-                        )
+                invalid = mock.Mock(side_effect=ValueError("injected validation failure"))
+                with self.assertRaisesRegex(ValueError, "injected validation failure"):
+                    backup_service.create_data_backup(
+                        normalize_document=invalid, reason="unverified-new",
+                        state_lock=threading.RLock(), defaults_lock=threading.RLock(),
+                    )
             self.assertTrue(first.is_dir())
-            self.assertEqual(len([path for path in backups.iterdir() if not path.name.startswith(".")]), 2)
+            self.assertEqual(list(backups.iterdir()), [first])
+
 
     def test_cleanup_failure_keeps_new_and_old_and_reports_pending(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -243,6 +255,7 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 first = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="first", state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                 )
                 global_file.write_text('{"schemaVersion":2,"revision":2}\n', encoding="utf-8")
@@ -255,6 +268,7 @@ class BackupServiceTests(unittest.TestCase):
 
                 with mock.patch.object(backup_service.shutil, "rmtree", side_effect=fail_old):
                     second = backup_service.create_data_backup(
+                        normalize_document=v2.normalize_snapshot_document,
                         reason="second", state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                     )
                 catalog = backup_service.list_data_backups()
@@ -286,6 +300,7 @@ class BackupServiceTests(unittest.TestCase):
             def create_snapshot():
                 try:
                     backup_service.create_data_backup(
+                        normalize_document=v2.normalize_snapshot_document,
                         reason="concurrent-publication", state_lock=state_lock,
                         defaults_lock=defaults_lock,
                     )
@@ -329,7 +344,7 @@ class BackupServiceTests(unittest.TestCase):
             ):
                 catalog = backup_service.list_data_backups()
                 with self.assertRaisesRegex(ValueError, "path 必须是字符串"):
-                    backup_service.load_restore_snapshot("bad-path")
+                    backup_service.load_restore_snapshot("bad-path", normalize_document=v2.normalize_snapshot_document)
             self.assertEqual(len(catalog["backups"]), 1)
             self.assertEqual(catalog["backups"][0]["kind"], "damaged-manifest")
             self.assertIn("path 必须是字符串", catalog["backups"][0]["error"])
@@ -347,6 +362,7 @@ class BackupServiceTests(unittest.TestCase):
                 mock.patch.object(backup_service.app_config, "BACKUP_DIR", backups),
             ):
                 snapshot = backup_service.create_data_backup(
+                    normalize_document=v2.normalize_snapshot_document,
                     reason="tamper-test",
                     state_lock=threading.RLock(), defaults_lock=threading.RLock(),
                 )
@@ -356,36 +372,45 @@ class BackupServiceTests(unittest.TestCase):
                 self.assertTrue(row["restorable"])
                 self.assertEqual(row["verification"], "restore-time")
                 with self.assertRaisesRegex(ValueError, "摘要不匹配"):
-                    backup_service.load_restore_snapshot(snapshot.name)
+                    backup_service.load_restore_snapshot(snapshot.name, normalize_document=v2.normalize_snapshot_document)
             self.assertEqual(global_file.read_text(encoding="utf-8"),
                              '{"schemaVersion":2,"revision":0}\n')
 
 
 class BackupLifecycleTests(unittest.TestCase):
     def test_auto_shutdown_backs_up_before_exit(self):
-        state_lock = threading.RLock()
-        defaults_lock = threading.RLock()
         with (
-            mock.patch.object(lifecycle_service.app_state, "state_disk_lock", state_lock),
-            mock.patch.object(lifecycle_service.app_defaults, "defaults_disk_lock", defaults_lock),
+            mock.patch.object(lifecycle_service, "_open_tabs", {}),
+            mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
             mock.patch.object(lifecycle_service.app_repository, "repository_upload_lock", threading.RLock()),
-            mock.patch.object(lifecycle_service.app_backups, "create_data_backup", return_value=Path("backups/snapshot")) as backup,
+            mock.patch.object(lifecycle_service.app_state, "create_backup", return_value=Path("snapshot")) as backup,
             mock.patch.object(lifecycle_service.os, "_exit") as exit_process,
         ):
             self.assertTrue(lifecycle_service._finish_shutdown())
-        backup.assert_called_once_with(
-            reason="last-browser-tab-closed",
-            state_lock=state_lock,
-            defaults_lock=defaults_lock,
-        )
+        backup.assert_called_once_with(reason="last-browser-tab-closed")
         exit_process.assert_called_once_with(0)
+
+    def test_new_tab_during_backup_cancels_exit(self):
+        tabs = {}
+        timer = object()
+        def reopen(**kwargs):
+            tabs["new"] = 1
+        with (
+            mock.patch.object(lifecycle_service, "_open_tabs", tabs),
+            mock.patch.object(lifecycle_service, "_shutdown_timer", timer),
+            mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
+            mock.patch.object(lifecycle_service.app_state, "create_backup", side_effect=reopen),
+            mock.patch.object(lifecycle_service.os, "_exit") as exit_process,
+        ):
+            self.assertFalse(lifecycle_service._finish_shutdown(timer))
+        exit_process.assert_not_called()
 
     def test_auto_shutdown_stays_running_when_backup_fails(self):
         with (
             mock.patch.object(lifecycle_service.app_state, "state_disk_lock", threading.RLock()),
-            mock.patch.object(lifecycle_service.app_defaults, "defaults_disk_lock", threading.RLock()),
+            mock.patch.object(lifecycle_service, "AUTO_SHUTDOWN_ENABLED", True),
             mock.patch.object(lifecycle_service.app_repository, "repository_upload_lock", threading.RLock()),
-            mock.patch.object(lifecycle_service.app_backups, "create_data_backup", side_effect=OSError("disk full")),
+            mock.patch.object(lifecycle_service.app_state, "create_backup", side_effect=OSError("disk full")),
             mock.patch.object(lifecycle_service.os, "_exit") as exit_process,
             mock.patch.object(lifecycle_service.logger, "exception"),
         ):

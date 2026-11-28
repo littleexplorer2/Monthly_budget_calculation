@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-from application import backups as app_backups
 from application import config as app_config
 from application import contracts as app_contracts
 from application.budget import service as budget_service
@@ -123,8 +122,8 @@ class StateV2Tests(unittest.TestCase):
         changed["subscriptions"]["items"][0]["appliesTo"] = {
             "Mainland": False, "Overseas": True,
         }
-        saved = v2.save_month("2026-03", changed, base_revision=1)
-        self.assertEqual(saved["revision"], 2)
+        saved = v2.save_month("2026-03", changed, base_revision=march["revision"])
+        self.assertEqual(saved["revision"], march["revision"] + 1)
 
         april, _ = v2.ensure_month("2026-04")
         item = april["subscriptions"]["items"][0]
@@ -134,51 +133,53 @@ class StateV2Tests(unittest.TestCase):
         # 普通 PUT 已落盘、但响应尚未返回时，关闭页会用旧 base_revision
         # 重放相同实体。这应是幂等成功，不能阻止最后一个标签页退出。
         with mock.patch.object(v2.storage, "atomic_write_text") as atomic_write:
-            replayed = v2.save_month("2026-03", changed, base_revision=1)
+            replayed = v2.save_month("2026-03", changed, base_revision=march["revision"])
         self.assertEqual(replayed, saved)
         atomic_write.assert_not_called()
 
         different_stale = copy.deepcopy(changed)
         different_stale["subscriptions"]["items"][0]["amount"] = 100
         with self.assertRaises(app_contracts.StateConflictError):
-            v2.save_month("2026-03", different_stale, base_revision=1)
+            v2.save_month("2026-03", different_stale, base_revision=march["revision"])
 
     def test_global_replayed_stale_identical_write_is_idempotent(self):
+        initial_revision = v2.load_global()["revision"]
         data = {
             "annualBudgetsByYear": {"2026": {"CNY": 1200}},
             "annualResultsByYear": {},
             "assetPortfoliosById": {},
         }
-        saved = v2.save_global(data, base_revision=0)
-        self.assertEqual(saved["revision"], 1)
+        saved = v2.save_global(data, base_revision=initial_revision)
+        self.assertEqual(saved["revision"], initial_revision + 1)
 
         with mock.patch.object(v2.storage, "atomic_write_text") as atomic_write:
-            replayed = v2.save_global(data, base_revision=0)
+            replayed = v2.save_global(data, base_revision=initial_revision)
         self.assertEqual(replayed, saved)
         atomic_write.assert_not_called()
 
         different_stale = copy.deepcopy(data)
         different_stale["annualBudgetsByYear"]["2026"]["CNY"] = 1300
         with self.assertRaises(app_contracts.StateConflictError):
-            v2.save_global(different_stale, base_revision=0)
+            v2.save_global(different_stale, base_revision=initial_revision)
 
     def test_close_bundle_accepts_entities_already_persisted_by_normal_puts(self):
         month, _ = v2.ensure_month("2026-03")
         month_data = copy.deepcopy(month)
         month_data["subscriptions"]["items"][0]["amount"] = 15
-        saved_month = v2.save_month("2026-03", month_data, base_revision=1)
+        saved_month = v2.save_month("2026-03", month_data, base_revision=month["revision"])
+        global_revision = v2.load_global()["revision"]
         global_data = {
             "annualBudgetsByYear": {"2026": {"CNY": 1200}},
             "annualResultsByYear": {},
             "assetPortfoliosById": {},
         }
-        saved_global = v2.save_global(global_data, base_revision=0)
+        saved_global = v2.save_global(global_data, base_revision=global_revision)
 
         bundle = {
             "schemaVersion": 2,
-            "global": {"base_revision": 0, "data": global_data},
+            "global": {"base_revision": global_revision, "data": global_data},
             "months": [{
-                "month": "2026-03", "base_revision": 1, "data": month_data,
+                "month": "2026-03", "base_revision": month["revision"], "data": month_data,
             }],
         }
         with mock.patch.object(v2.storage, "atomic_write_text") as atomic_write:
@@ -215,6 +216,26 @@ class StateV2Tests(unittest.TestCase):
         self.assertTrue(v2.APP_STATE_FILE.exists())
         self.assertFalse(v2.GLOBAL_STATE_FILE.exists())
 
+    def test_first_month_can_restart_and_backup_without_selection(self):
+        v2.ensure_month("2026-03")
+        self.assertEqual(v2.migrate_v1_to_v2()["status"], "v2-ready")
+        snapshot = v2.create_backup(reason="first-month")
+        self.assertTrue((snapshot / "data/months/2026-03.json").is_file())
+
+    def test_incomplete_writes_leave_saved_documents_untouched(self):
+        month, _ = v2.ensure_month("2026-03")
+        global_state = v2.load_global()
+        with self.assertRaisesRegex(ValueError, "缺少字段"):
+            v2.save_month("2026-03", {"standards": month["standards"]}, base_revision=month["revision"])
+        with self.assertRaisesRegex(ValueError, "缺少字段"):
+            v2.save_global({}, base_revision=global_state["revision"])
+        self.assertEqual(v2.load_month("2026-03"), month)
+        self.assertEqual(v2.load_global(), global_state)
+
+    def test_invalid_itinerary_month_key_is_rejected_in_migration(self):
+        with self.assertRaisesRegex(ValueError, "itineraryByMonth 月份无效"):
+            v2._build_migration_documents({"itineraryByMonth": {"2026-13": {}}})
+
     def test_new_month_snapshot_includes_builtin_display_names(self):
         snapshot = _defaults_snapshot()
         snapshot["location_names"] = {}
@@ -243,7 +264,7 @@ class StateV2Tests(unittest.TestCase):
             "2026-03", {"summary": {"总预算(人民币)": 123}},
             base_revision=month["revision"],
         )
-        self.assertEqual(with_result["result"]["inputRevision"], 1)
+        self.assertEqual(with_result["result"]["inputRevision"], month["revision"])
         self.assertFalse(with_result["result"]["stale"])
         changed = copy.deepcopy(with_result)
         changed["options"]["region"] = "Overseas"
@@ -260,7 +281,12 @@ class StateV2Tests(unittest.TestCase):
             v2.save_month("2026-03", month, base_revision=month["revision"])
         recreated, created = v2.ensure_month("2026-03")
         self.assertTrue(created)
-        self.assertEqual(recreated["revision"], 1)
+        self.assertGreater(recreated["revision"], month["revision"])
+        with self.assertRaises(app_contracts.StateConflictError):
+            v2.delete_month("2026-03", base_revision=month["revision"])
+        month["options"]["region"] = "Overseas"
+        with self.assertRaises(app_contracts.StateConflictError):
+            v2.save_month("2026-03", month, base_revision=month["revision"])
 
     def test_corrupt_month_is_reported_without_hiding_valid_months(self):
         v2.ensure_month("2026-03")
@@ -400,9 +426,14 @@ class StateV2Tests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "report fail"):
                 v2.migrate_v1_to_v2()
         self.assertFalse(v2.APP_STATE_FILE.exists())
-        self.assertEqual(len(list(v2.LEGACY_DATA_DIR.glob("*.pending.json"))), 1)
+        pending = json.loads(next(v2.LEGACY_DATA_DIR.glob("*.pending.json")).read_text(encoding="utf-8"))
+        old_checkpoint = Path(pending["postMigrationCheckpoint"])
+        (old_checkpoint / "manifest.sha256").unlink()
 
         result = v2.migrate_v1_to_v2()
+        self.assertTrue(old_checkpoint.exists())
+        self.assertNotEqual(Path(result["checkpoint"]), old_checkpoint)
+        self.assertTrue((Path(result["checkpoint"]) / "manifest.sha256").is_file())
 
         self.assertEqual(result["status"], "report-completed")
         self.assertFalse(list(v2.LEGACY_DATA_DIR.glob("*.pending.json")))
@@ -492,20 +523,20 @@ class StateV2Tests(unittest.TestCase):
             "Shanghai": [{"start": "2026-03-02", "end": "2026-03-03"}],
         }
         with self.assertRaisesRegex(ValueError, "同时分配"):
-            v2.save_month("2026-03", candidate, base_revision=1)
+            v2.save_month("2026-03", candidate, base_revision=document["revision"])
 
     def test_selection_does_not_advance_business_revision(self):
         first = v2.save_selection("2026-03")
-        self.assertEqual(first["revision"], 0)
+        initial_revision = first["revision"]
         saved = v2.save_global({
             "annualBudgetsByYear": {"2026": {"CNY": 100}},
             "annualResultsByYear": {},
             "assetPortfoliosById": {},
-        }, base_revision=0)
-        self.assertEqual(saved["revision"], 1)
+        }, base_revision=initial_revision)
+        self.assertEqual(saved["revision"], initial_revision + 1)
         self.assertEqual(saved["selectedMonth"], "2026-03")
         selected = v2.save_selection("2026-04")
-        self.assertEqual(selected["revision"], 1)
+        self.assertEqual(selected["revision"], saved["revision"])
 
     def test_calculate_does_not_save_result_after_input_revision_changes(self):
         document, _ = v2.ensure_month("2026-03")
@@ -513,7 +544,7 @@ class StateV2Tests(unittest.TestCase):
         candidate["itinerary"] = {
             "Shenzhen": [{"start": "2026-03-01", "end": "2026-03-01"}],
         }
-        document = v2.save_month("2026-03", candidate, base_revision=1)
+        document = v2.save_month("2026-03", candidate, base_revision=document["revision"])
 
         def edit_during_calculation(_request):
             latest = v2.load_month("2026-03")
@@ -552,10 +583,8 @@ class StateV2Tests(unittest.TestCase):
             {entry["path"] for entry in manifest["files"]},
             {"data/global.json", "data/months/2026-03.json"},
         )
-        self.assertIsNone(app_backups.create_data_backup(
+        self.assertIsNone(v2.create_backup(
             reason="post-clear-shutdown",
-            state_lock=v2.legacy._state_disk_lock,
-            defaults_lock=v2.app_defaults.defaults_disk_lock,
         ))
         self.assertTrue(Path(result["backup"]).is_dir())
 
@@ -566,10 +595,8 @@ class StateV2Tests(unittest.TestCase):
             base_revision=march["revision"],
         )
         v2.save_selection("2026-03")
-        snapshot = app_backups.create_data_backup(
+        snapshot = v2.create_backup(
             reason="test-restore-source",
-            state_lock=v2.legacy._state_disk_lock,
-            defaults_lock=v2.app_defaults.defaults_disk_lock,
         )
 
         changed = copy.deepcopy(march)
@@ -603,13 +630,143 @@ class StateV2Tests(unittest.TestCase):
                 user_confirmed=True,
             )
 
+    def test_restored_deleted_month_never_reuses_an_edited_revision(self):
+        with mock.patch.object(v2.time, "time_ns", return_value=10**18):
+            month, _ = v2.ensure_month("2026-03")
+            snapshot = v2.create_backup(reason="before-edit")
+            month["options"]["region"] = "Overseas"
+            edited = v2.save_month("2026-03", month, base_revision=month["revision"])
+            v2.delete_month("2026-03", base_revision=edited["revision"])
+            v2.restore_backup(backup_id=snapshot.name, base_token=v2.list_backups()["currentToken"],
+                              user_confirmed=True)
+            with self.assertRaises(app_contracts.StateConflictError):
+                v2.delete_month("2026-03", base_revision=edited["revision"])
+            self.assertEqual(v2.load_month("2026-03")["options"]["region"], "Mainland")
+
+    def test_empty_clear_without_data_directory_is_idempotent(self):
+        self.data.rmdir()
+        for _ in range(2):
+            result = v2.clear_all(user_confirmed=True, global_revision=v2.load_global()["revision"],
+                                  month_revisions={})
+            self.assertTrue(result["cleared"])
+            self.assertIsNone(result["backup"])
+        self.assertFalse(self.data.exists())
+
+    def test_extra_month_files_survive_backup_clear_and_restore(self):
+        month, _ = v2.ensure_month("2026-03")
+        extra = v2.MONTHS_DIR / ".DS_Store"
+        extra.write_bytes(b"fixture metadata")
+        snapshot = v2.create_backup(reason="normal-shutdown")
+        self.assertFalse((snapshot / "data" / "months" / extra.name).exists())
+        with self.assertRaisesRegex(ValueError, "额外文件"):
+            v2.clear_all(user_confirmed=True, global_revision=v2.load_global()["revision"],
+                         month_revisions={"2026-03": month["revision"]})
+        self.assertEqual(extra.read_bytes(), b"fixture metadata")
+        result = v2.restore_backup(backup_id=snapshot.name, base_token=v2.list_backups()["currentToken"],
+                                   user_confirmed=True)
+        archived = Path(result["recoveryArchive"]) / "months" / extra.name
+        self.assertEqual(archived.read_bytes(), b"fixture metadata")
+
+    def test_invalid_subscription_field_stays_isolated_and_can_be_recovered(self):
+        month, _ = v2.ensure_month("2026-03")
+        snapshot = v2.create_backup(reason="before-corrupt-subscription")
+        path = v2.MONTHS_DIR / "2026-03.json"
+        for field, bad in (("amount", 10**400), ("appliesTo", None), ("currency", [])):
+            damaged = copy.deepcopy(month)
+            damaged["subscriptions"]["items"][0][field] = bad
+            path.write_text(json.dumps(damaged), encoding="utf-8")
+            months, errors = v2.scan_months()
+            self.assertFalse(months)
+            self.assertIn(field, errors[path.name])
+        before = path.read_bytes()
+        result = v2.restore_backup(backup_id=snapshot.name, base_token=v2.list_backups()["currentToken"],
+                                   user_confirmed=True)
+        self.assertEqual((Path(result["recoveryArchive"]) / "months" / path.name).read_bytes(), before)
+        self.assertEqual(v2.load_month("2026-03")["subscriptions"], month["subscriptions"])
+
+    def test_annual_result_from_another_revision_is_marked_stale(self):
+        data = v2.load_global()
+        data["annualBudgetsByYear"] = {"2025": {"CNY": 20}}
+        data["annualResultsByYear"] = {"2025": {"year": 2025, "summary": {"全年预算合计(人民币)": 10},
+            "details": [{"currency": "CNY", "amount": 10, "average_rate": 1, "cny_amount": 10}]}}
+        saved = v2.save_global(data, base_revision=data["revision"])
+        self.assertTrue(saved["annualResultsByYear"]["2025"]["stale"])
+        self.assertEqual(v2.load_global()["annualBudgetsByYear"]["2025"]["CNY"], 20)
+        data["annualBudgetsByYear"]["2025"] = {"CNY": 10, "TWD": 100}
+        data["annualResultsByYear"]["2025"]["summary"]["全年预算合计(人民币)"] = 35
+        data["annualResultsByYear"]["2025"]["details"].append(
+            {"currency": "TWD", "amount": 100, "average_rate": 0.25, "cny_amount": 25})
+        self.assertTrue(v2.normalize_global_document(data)["annualResultsByYear"]["2025"]["stale"])
+
+
+    def test_unrestorable_live_month_does_not_displace_last_valid_backup(self):
+        v2.ensure_month("2026-03")
+        valid = v2.create_backup(reason="valid")
+        (v2.MONTHS_DIR / "2026-03.json").write_text('{"schemaVersion":2,"month":"2026-03"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "revision"):
+            v2.create_backup(reason="invalid")
+        self.assertEqual(list(self.backups.iterdir()), [valid])
+
+    def test_retention_and_catalog_do_not_open_published_backup_data(self):
+        v2.ensure_month("2026-03")
+        initial = v2.create_backup(reason="before-retirement")
+        open_file = Path.open
+
+        def block_published_payload(path, *args, **kwargs):
+            if path.is_relative_to(self.backups):
+                parts = path.relative_to(self.backups).parts
+                if len(parts) >= 3 and not parts[0].startswith(".") and parts[1] == "data":
+                    raise AssertionError(f"历史备份被打开：{path}")
+            return open_file(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", block_published_payload):
+            next_backup = v2.create_backup(reason="verified")
+            self.assertFalse(initial.exists())
+            self.assertEqual(v2.list_backups()["backups"][0]["id"], next_backup.name)
+
+    def test_old_backup_without_verification_stamp_is_preserved_until_confirmed_restore(self):
+        v2.ensure_month("2026-03")
+        old = v2.create_backup(reason="old-format")
+        manifest_path = old / "manifest.json"
+        (old / "manifest.sha256").unlink()
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for entry in manifest["files"]:
+            del entry["verifiedFile"]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        v2.create_backup(reason="new-format")
+        self.assertTrue(old.is_dir())
+        result = v2.restore_backup(backup_id=old.name, base_token=v2.list_backups()["currentToken"],
+                                   user_confirmed=True)
+        self.assertTrue(result["restored"])
+        self.assertFalse(old.exists())
+
+    def test_changed_manifest_digest_prevents_automatic_retirement(self):
+        v2.ensure_month("2026-03")
+        old = v2.create_backup(reason="before-manifest-change")
+        path = old / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["files"][0]["sha256"] = "0" * 64
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        v2.create_backup(reason="next")
+        self.assertTrue(old.is_dir())
+        with self.assertRaisesRegex(ValueError, "清单与发布时的摘要"):
+            v2.restore_backup(backup_id=old.name, base_token=v2.list_backups()["currentToken"], user_confirmed=True)
+
+    def test_same_length_damage_keeps_old_snapshot_and_reports_pending(self):
+        v2.ensure_month("2026-03")
+        old = v2.create_backup(reason="before-damage")
+        payload = old / "data/months/2026-03.json"
+        payload.write_bytes(payload.read_bytes().replace(b"Mainland", b"MainlXnd"))
+        latest = v2.create_backup(reason="new-good")
+        self.assertTrue(latest.is_dir())
+        self.assertTrue(old.is_dir())
+        self.assertTrue(v2.list_backups()["retention"]["cleanupPending"])
+
     def test_restore_can_recover_corrupt_current_month_without_publishing_bad_backup(self):
         v2.ensure_month("2026-03")
         v2.save_selection("2026-03")
-        snapshot = app_backups.create_data_backup(
+        snapshot = v2.create_backup(
             reason="test-corrupt-recovery-source",
-            state_lock=v2.legacy._state_disk_lock,
-            defaults_lock=v2.app_defaults.defaults_disk_lock,
         )
         broken = v2.MONTHS_DIR / "2026-03.json"
         broken.write_bytes(b"{broken-current")
@@ -628,10 +785,8 @@ class StateV2Tests(unittest.TestCase):
     def test_restore_publish_failure_rolls_back_exact_current_authority(self):
         march, _ = v2.ensure_month("2026-03")
         v2.save_selection("2026-03")
-        snapshot = app_backups.create_data_backup(
+        snapshot = v2.create_backup(
             reason="test-restore-rollback-source",
-            state_lock=v2.legacy._state_disk_lock,
-            defaults_lock=v2.app_defaults.defaults_disk_lock,
         )
         changed = copy.deepcopy(march)
         changed["options"]["region"] = "Overseas"

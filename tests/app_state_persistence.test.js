@@ -5,8 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const { loadFrontend } = require('./helpers/frontend-loader.js');
 
-function loadAppForTest() {
-  const storage = new Map();
+function loadAppForTest(storage = new Map(), tabId = 'test-tab') {
   const keepaliveCalls = [];
   const windowListeners = new Map();
   const context = {
@@ -20,6 +19,8 @@ function loadAppForTest() {
       return { ok: true, status: 200, json: async () => ({}) };
     },
     localStorage: {
+      get length() { return storage.size; },
+      key: (i) => [...storage.keys()][i] ?? null,
       getItem: (key) => storage.get(key) ?? null,
       removeItem: (key) => storage.delete(key),
       setItem: (key, value) => storage.set(key, String(value)),
@@ -33,7 +34,7 @@ function loadAppForTest() {
         windowListeners.set(type, handlers);
       },
       confirm: () => true,
-      crypto: { randomUUID: () => 'test-tab' },
+      crypto: { randomUUID: () => tabId },
     },
     document: {
       addEventListener: () => {},
@@ -98,12 +99,17 @@ function loadAppForTest() {
         return Array.from(modules.persistence.runtime.dirtyMonthFields[month] || []);
       },
       mark(field, month = '2026-09') { modules.persistence.markMonthDirty(field, month); },
+      recoveryDrafts: modules.persistence.recoveryDrafts,
+      retireDraft: modules.persistence.retireRecoveryDraft,
+      retryDrafts: modules.persistence.retryRecoveredDrafts,
       markGlobal(field) { modules.persistence.markGlobalDirty(field); },
       flush: modules.persistence.flushPersist,
       persist: modules.persistence.persist,
       ensureDraft: modules.persistence.ensureLocalMonthDraft,
       snapshot: modules.persistence.snapshotBundle,
       applyOffline: modules.persistence.applyOfflineBundle,
+      recover: modules.persistence.applyLocalRecovery,
+      saveState: modules.persistence.saveState,
       finalBundle: modules.persistence.finalWriteBundle,
       deleteMonth: modules.persistence.deleteMonth,
       saveSelection: modules.persistence.saveSelection,
@@ -202,6 +208,11 @@ test('same-field conflict keeps local edits dirty and never overwrites the newer
   assert.equal(app.entity().options.includeTravel, false, '冲突字段保留本机完整值供用户核对');
   assert.equal(JSON.stringify(app.dirty()), '["options"]');
   assert.equal(app.baseline().options.includeTravel, true);
+  let sent = false;
+  app.setApi(async () => { sent = true; });
+  assert.equal(await app.persist('now'), false);
+  assert.equal(sent, false);
+  assert.equal(app.finalBundle().months.length, 0);
 });
 
 test('annual and asset writes use only global.json and carry its business revision', async () => {
@@ -256,8 +267,11 @@ test('delete sends the entity revision before removing local state', async () =>
 test('unregister sends only dirty v2 entities; oversized payload keeps the service alive', () => {
   const app = loadAppForTest();
   app.seed();
-  app.entity().result = { summary: { total: 1 }, auditNote: 'x'.repeat(70000) };
-  app.mark('result');
+  app.entity().subscriptions.items = Array.from({ length: 420 }, (_, i) => ({
+    id: 'sub-' + i, name: '示例项目 ' + i, currency: 'CNY', amount: 1, cycle: 'monthly',
+    included: true, includeByDefault: false, appliesTo: { Mainland: true, Overseas: true },
+  }));
+  app.mark('subscriptions');
   let beaconBody = null;
   app.setBeacon((_url, blob) => {
     beaconBody = blob;
@@ -353,4 +367,166 @@ test('a rejected persist chain is normalized so later writes are not poisoned', 
   await assert.rejects(first, /queue setup failed/);
   // persist() always replaces the public queue with a settled continuation.
   assert.equal(await app.persist('now'), true);
+});
+
+test('edits during pending month and global PUTs survive the acknowledgement and reach disk', async () => {
+  const app = loadAppForTest();
+  const original = app.seed();
+  const field = 'annualBudgetsByYear';
+  app.entity().options.region = 'Overseas';
+  app.mark('options');
+  app.state[field] = { 2026: { CNY: 12 } };
+  app.markGlobal(field);
+  const requests = [];
+  app.setApi(async (url, { body }) => {
+    requests.push({ url, body });
+    if (url.endsWith('/2026-09')) {
+      if (body.base_revision === 1) {
+        app.entity().options.includeTravel = true;
+        app.mark('options');
+      }
+      return { ...original, ...body.data, revision: body.base_revision + 1 };
+    }
+    if (body.base_revision === 1) {
+      app.state[field][2026].CNY = 123;
+      app.markGlobal(field);
+    }
+    return { schemaVersion: 2, ...body.data, revision: body.base_revision + 1 };
+  });
+  assert.equal(await app.flush(), true);
+  assert.equal(app.entity().options.includeTravel, true);
+  assert.equal(app.state[field][2026].CNY, 123);
+  assert.equal(requests.filter((r) => r.url.endsWith('/2026-09')).at(-1).body.data.options.includeTravel, true);
+  assert.equal(requests.filter((r) => r.url === '/api/global').at(-1).body.data[field][2026].CNY, 123);
+  assert.equal(app.dirty().length, 0);
+  assert.equal(app.runtime.dirtyGlobalFields.size, 0);
+});
+
+test('global CAS merges remote assets and independently edited years into the retry', async () => {
+  const app = loadAppForTest();
+  app.seed();
+  app.state.annualBudgetsByYear = { 2026: { CNY: 100 } };
+  app.markGlobal('annualBudgetsByYear');
+  const latest = { schemaVersion: 2, revision: 2, annualBudgetsByYear: { 2025: { CNY: 55 } },
+    annualResultsByYear: {}, assetPortfoliosById: { current: { items: [] } } };
+  let sent;
+  app.setApi(async (_url, options) => {
+    if (options.method !== 'PUT') return latest;
+    if (options.body.base_revision === 1) throw Object.assign(new Error('conflict'), { code: 'STATE_CONFLICT' });
+    sent = options.body.data;
+    return { schemaVersion: 2, ...sent, revision: 3 };
+  });
+  assert.equal(await app.flush(), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.annualBudgetsByYear)), { 2025: { CNY: 55 }, 2026: { CNY: 100 } });
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.assetPortfoliosById)), latest.assetPortfoliosById);
+});
+
+test('closing a clean tab preserves the other tabs’ unsaved drafts', async () => {
+  const storage = new Map();
+  for (const [tab, amount] of [['one', 1], ['two', 2]]) {
+    const app = loadAppForTest(storage, tab);
+    app.seed();
+    app.state.annualBudgetsByYear = { 2026: { CNY: amount } };
+    app.markGlobal('annualBudgetsByYear');
+  }
+  const clean = loadAppForTest(storage, 'clean');
+  clean.seed();
+  clean.setBeacon(() => true);
+  clean.unregister();
+  assert.deepEqual(Array.from(await clean.recoveryDrafts(), (draft) => draft.bundle.global.annualBudgetsByYear[2026].CNY).sort(), [1, 2]);
+});
+
+test('独立离线草稿恢复时只应用实际编辑的年份，并保留其它年份', async () => {
+  const storage = new Map();
+  const field = 'annualBudgetsByYear';
+  const start = { 2025: { CNY: 1 }, 2026: { CNY: 1 } };
+  for (const [year, amount] of [[2025, 11], [2026, 22]]) {
+    const app = loadAppForTest(storage, String(year));
+    app.seed();
+    app.runtime.globalBaseline[field] = structuredClone(start);
+    app.state[field] = structuredClone(start);
+    app.state[field][year].CNY = amount;
+    app.markGlobal(field);
+  }
+  const app = loadAppForTest(storage, 'recovered');
+  app.seed();
+  app.state[field] = { ...start, 2024: { CNY: 3 } };
+  app.setApi(async (_url, { body }) => ({ schemaVersion: 2, ...body.data, revision: body.base_revision + 1 }));
+  for (const { bundle } of await app.recoveryDrafts()) {
+    assert.ok(app.recover(bundle));
+    assert.ok(await app.persist('now'));
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(app.state[field])),
+    { 2024: { CNY: 3 }, 2025: { CNY: 11 }, 2026: { CNY: 22 } });
+});
+
+test('另一页重算后，修改行程可以沿用新结果详情并将其标为待重算', async () => {
+  const app = loadAppForTest();
+  const month = app.seed();
+  month.result = { summary: { total: 1 }, stale: false };
+  app.entity().result = structuredClone(month.result);
+  app.baseline().result = structuredClone(month.result);
+  const latest = { ...month, revision: 2, result: { summary: { total: 2 }, stale: false } };
+  app.entity().itinerary.Shenzhen[0].end = '2026-09-03';
+  app.saveState(['itinerary']);
+  assert.deepEqual(Array.from(app.dirty()), ['itinerary']);
+  app.setApi(async (_url, options) => {
+    if (options.method !== 'PUT') return latest;
+    if (options.body.base_revision === 1) throw Object.assign(new Error('conflict'), { code: 'STATE_CONFLICT' });
+    assert.equal(options.body.data.result.summary.total, 2);
+    return { ...latest, ...options.body.data, revision: 3 };
+  });
+  assert.ok(await app.persist('now'));
+  assert.ok(app.entity().result.stale);
+  assert.equal(app.entity().itinerary.Shenzhen[0].end, '2026-09-03');
+});
+
+test('空的成功响应不能丢弃草稿或触发无限次保存', async () => {
+  const app = loadAppForTest();
+  app.seed();
+  app.state.annualBudgetsByYear = { 2026: { CNY: 27 } };
+  app.markGlobal('annualBudgetsByYear');
+  app.entity().options.region = 'Overseas';
+  app.mark('options');
+  let calls = 0;
+  app.setApi(async () => { calls += 1; assert.ok(calls <= 2); return {}; });
+  assert.equal(await app.persist('now'), false);
+  assert.equal(calls, 2);
+  assert.deepEqual(Array.from(app.dirty()), ['options']);
+  assert.ok(app.runtime.dirtyGlobalFields.has('annualBudgetsByYear'));
+  assert.equal(app.state.annualBudgetsByYear[2026].CNY, 27);
+});
+
+test('旧格式首月订阅草稿可与另一标签已建立月份的订阅合并', () => {
+  const app = loadAppForTest();
+  const month = app.seed();
+  app.entity().subscriptions = { items: [{ id: 'inherited' }], retiredIds: ['retired'] };
+  const local = { ...month, revision: 0, subscriptions: { items: [{ id: 'local' }] } };
+  assert.ok(app.recover({ schemaVersion: 2, months: { '2026-09': local },
+    dirty: { months: { '2026-09': ['subscriptions'] }, global: [] } }));
+  assert.deepEqual(Array.from(app.entity().subscriptions.items, (item) => item.id), ['inherited', 'local']);
+  assert.deepEqual(Array.from(app.entity().subscriptions.retiredIds), ['retired']);
+});
+
+test('只有服务确认了对应旧标签页才清理已保存草稿，稍后心跳能补确认', async () => {
+  const storage = new Map();
+  const old = loadAppForTest(storage, 'previous');
+  old.seed();
+  old.state.annualBudgetsByYear = { 2025: { CNY: 7 } };
+  old.markGlobal('annualBudgetsByYear');
+  const page = loadAppForTest(storage, 'new');
+  page.seed();
+  const [draft] = await page.recoveryDrafts();
+  const replies = [{}, { registered: true, recovered_tab_id: 'different' },
+    { registered: true, recovered_tab_id: 'previous' }];
+  page.setApi(async (_url, { body }) => {
+    assert.equal(body.recovered_tab_id, 'previous');
+    return replies.shift();
+  });
+  await page.retireDraft(draft);
+  assert.ok(storage.has(draft.key));
+  await page.retryDrafts();
+  assert.ok(storage.has(draft.key));
+  await page.retryDrafts();
+  assert.equal(storage.has(draft.key), false);
 });

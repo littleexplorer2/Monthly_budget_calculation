@@ -154,8 +154,8 @@
         const resultRows = new Map((result.details || []).map((row) => [row.currency, row]));
         for (const [currency, row] of resultRows) {
           const stat = (rates.stats || {})[currency];
-          if (!stat && Number(row.amount) > 0) return true;
-          if (!stat) continue;
+          if (!Number(row.amount)) continue;
+          if (!stat) return true;
           if (Math.abs(Number(stat.average) - Number(row.average_rate)) > 1e-12) return true;
           if (Number(stat.observation_count) !== Number(row.observation_count || 0)) return true;
         }
@@ -241,12 +241,19 @@
           return false;
         }
 
+        const original = sharedModule.deepClone(state.annualBudgetsByYear[year] || {});
+        const rateRequest = state.annualRateRequestId;
         state.busy = true;
         if (!automatic) feedbackModule.setLoading(true, `正在更新 ${year} 年全年预算…`);
         try {
           const result = await apiModule.api('/api/annual-budget', {
             method: 'POST', body: { year: Number(year), amounts }, timeout: 180000,
           });
+          if (!persistenceModule.sameValue(state.annualBudgetsByYear[year] || {}, original)
+              || (service.annualYearKey() === year && state.annualRateRequestId !== rateRequest)) {
+            if (!automatic) feedbackModule.toast('全年预算输入或行情已变更，请重新计算', 'warn');
+            return false;
+          }
           result.calculatedAt = new Date().toLocaleString('zh-CN', { hour12: false });
           state.annualBudgetsByYear[year] = amounts;
           state.annualResultsByYear[year] = persistenceModule.compactAnnualResultsMap({ [year]: result })[year];

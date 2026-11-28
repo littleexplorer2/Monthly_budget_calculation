@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import math
+import sys
 import re
 import threading
 
@@ -160,13 +160,13 @@ def _normalize_subscription_defaults(raw) -> list[dict]:
             raise ValueError(f"{path}.cycle 只支持 monthly 或 yearly")
         amount = item.get("amount")
         if isinstance(amount, bool) or not isinstance(amount, (int, float)) \
-                or not math.isfinite(float(amount)) or amount < 0:
+                or not (-sys.float_info.max <= amount <= sys.float_info.max) or amount < 0:
             raise ValueError(f"{path}.amount 必须是非负有限数字")
         include_by_default = item.get("includeByDefault", True)
         if not isinstance(include_by_default, bool):
             raise ValueError(f"{path}.includeByDefault 必须是布尔值")
         applies_to = app_contracts.normalize_subscription_applies_to(
-            item.get("appliesTo"), f"{path}.appliesTo",
+            item, f"{path}.appliesTo",
         )
         normalized.append({
             "id": item_id,
@@ -191,8 +191,11 @@ def _normalize_complete_defaults_payload(payload: dict) -> dict:
 
 
 def normalize_defaults_document(payload: dict) -> dict:
-    """只校验并规范一个完整默认配置文档，不读取或写入生产文件。"""
-    return _normalize_complete_defaults_payload(payload)
+    """按出厂缺省值读取旧文档，保留订阅目录尚未配置的语义。"""
+    normalized = normalize_defaults_payload(payload, default_extra=_BUILTIN_EXTRA_BUDGET_STANDARDS)
+    if "subscriptions" in payload:
+        normalized["subscriptions"] = _normalize_subscription_defaults(payload["subscriptions"])
+    return normalized
 
 
 def _apply_defaults_dict(data: dict, *, subscriptions_configured: bool | None = None) -> None:
@@ -267,18 +270,17 @@ def load_saved_defaults() -> bool:
             _DEFAULTS_LOADED_FROM_FILE = False
             _DEFAULTS_LOAD_ERROR = str(exc)
             return False
-        if not data:
+        if data is None:
             _DEFAULTS_LOADED_FROM_FILE = False
             _DEFAULTS_LOAD_ERROR = None
             return False
         try:
-            configured = "subscriptions" in data
-            normalized = _normalize_complete_defaults_payload(data)
+            normalized = normalize_defaults_document(data)
         except ValueError as exc:
             _DEFAULTS_LOADED_FROM_FILE = False
             _DEFAULTS_LOAD_ERROR = f"默认预算标准校验失败：{exc}"
             return False
-        _apply_defaults_dict(normalized, subscriptions_configured=configured)
+        _apply_defaults_dict(normalized)
         _DEFAULTS_LOADED_FROM_FILE = True
         _DEFAULTS_LOAD_ERROR = None
         return True

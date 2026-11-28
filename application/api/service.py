@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from fastapi import Query
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,12 +21,23 @@ from application import state as app_state
 import logging
 
 logger = logging.getLogger("budget-web")
-from fastapi import FastAPI
 
-app = FastAPI(title="多币种旅行预算计算器", docs_url=None, redoc_url=None, openapi_url=None)
+@asynccontextmanager
+async def _lifespan(application):
+    migration = app_state.migrate_v1_to_v2()
+    ready = getattr(application.state, "on_ready", None)
+    if ready is not None:
+        ready(migration)
+    try:
+        yield
+    finally:
+        app_state.create_backup(reason="server-process-stopped")
+
+
+app = FastAPI(lifespan=_lifespan, title="多币种旅行预算计算器", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     TrustedHostMiddleware,
-    allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"],
+    allowed_hosts=[f"[{host}]" if ":" in host else host for host in app_config.LOOPBACK_HOSTS],
 )
 
 
@@ -34,13 +46,16 @@ def _same_local_origin(origin: str, request) -> bool:
     try:
         parsed = urlsplit(origin)
         request_host = request.url.hostname
-        request_port = request.url.port
-        origin_port = parsed.port
+        default_port = {"http": 80, "https": 443}.get(request.url.scheme)
+        request_port = request.url.port if request.url.port is not None else default_port
+        origin_port = parsed.port if parsed.port is not None else default_port
     except (TypeError, ValueError):
         return False
     return (
         parsed.scheme in ("http", "https")
-        and parsed.hostname in ("127.0.0.1", "localhost", "::1")
+        and parsed.scheme == request.url.scheme
+        and parsed.hostname in app_config.LOOPBACK_HOSTS
+        and not (parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment)
         and parsed.hostname == request_host
         and origin_port == request_port
     )

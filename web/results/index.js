@@ -4,8 +4,8 @@
 (function register(registry) {
   'use strict';
   registry.results = Object.freeze({
-    dependencies: Object.freeze(["locations","monthly","persistence","shared","state"]),
-    create({ locations: locationsModule, monthly: monthlyModule, persistence: persistenceModule, shared: sharedModule, state: stateModule }, service = {}) {
+    dependencies: Object.freeze(["locations","monthly","shared","state"]),
+    create({ locations: locationsModule, monthly: monthlyModule, shared: sharedModule, state: stateModule }, service = {}) {
       const { state } = stateModule;
       const BUDGET_MODEL = 'subscription-fixed-monthly-equivalent-v2';
 
@@ -14,39 +14,6 @@
         return Object.fromEntries(Object.entries(state.monthsByKey || {})
           .filter(([, entity]) => entity && entity.result)
           .map(([key, entity]) => [key, entity.result]));
-      }
-
-      function writeResultsMap(map, mode = 'debounce') {
-        const values = persistenceModule.compactResultsMap(map);
-        for (const [key, entity] of Object.entries(state.monthsByKey || {})) {
-          const next = Object.prototype.hasOwnProperty.call(values, key) ? values[key] : null;
-          if (persistenceModule.sameValue(entity.result, next)) continue;
-          entity.result = next;
-          persistenceModule.markMonthDirty('result', key);
-        }
-        return persistenceModule.persist(mode);
-      }
-
-      function saveResult(result, mode = 'debounce', context = {}) {
-        const targetMonth = context.monthKey || monthlyModule.monthKey();
-        const entity = persistenceModule.ensureLocalMonthDraft(targetMonth);
-        const resultRegion = context.region == null ? state.region : context.region;
-        const saved = Object.assign({}, persistenceModule.compactResult(result), {
-          savedAt: new Date().toLocaleString('zh-CN', { hour12: false }),
-          region: resultRegion === 'Overseas' ? 'Overseas' : 'Mainland',
-          includeTravel: context.includeTravel == null
-            ? !!state.includeTravel : !!context.includeTravel,
-          budgetModel: BUDGET_MODEL,
-          stale: context.stale === true,
-        });
-        if (saved.stale && context.staleReason) {
-          saved.staleReason = context.staleReason;
-          saved.staleAt = new Date().toISOString();
-        }
-        entity.result = saved;
-        persistenceModule.markMonthDirty('result', targetMonth);
-        if (targetMonth === monthlyModule.monthKey()) state.calcResult = saved;
-        return persistenceModule.persist(mode);
       }
 
       /** 预算输入变化后保留旧结果供追溯，但明确标为过期，避免分析页误用。 */
@@ -77,8 +44,6 @@
       const DAILY_DETAIL_HEADERS = ['地点', '类型', '币种', '每日预算(当地)', '天数', '当地金额', '折合人民币'];
 
       const FIXED_DETAIL_HEADERS = ['区域/地点', '类型', '币种', '当地月额', '平均汇率', '折合人民币'];
-
-      const EXTRA_DETAIL_HEADERS = ['币种', '当地月额', '平均汇率', '折合人民币'];
 
       function buildTable(container, headers, rows, numericCols = [], options = {}) {
         if (!container) return;
@@ -114,16 +79,6 @@
       function fixedDetailRow(d) {
         return [
           service.detailPlaceName(d.location), d.type, d.currency,
-          sharedModule.fmtMoney(d.local_cost),
-          (d.avg_rate == null ? '-' : Number(d.avg_rate).toFixed(4)),
-          `¥ ${sharedModule.fmtMoney(d.rmb_cost)}`,
-        ];
-      }
-
-      /** 额外预算明细行 → 表格单元格（每行一个币种，卡片标题已说明是额外预算） */
-      function extraDetailRow(d) {
-        return [
-          d.currency,
           sharedModule.fmtMoney(d.local_cost),
           (d.avg_rate == null ? '-' : Number(d.avg_rate).toFixed(4)),
           `¥ ${sharedModule.fmtMoney(d.rmb_cost)}`,
@@ -218,17 +173,8 @@
           { empty: '本月没有固定预算明细' }
         );
 
-        service.buildTable(
-          sharedModule.$('#extra-details-table'),
-          EXTRA_DETAIL_HEADERS,
-          split.extra.map(service.extraDetailRow),
-          [1, 2, 3],
-          { empty: '本月没有额外预算（默认均为 0）' }
-        );
-
         service.setDetailTotal('#daily-details-total', variableRmb);
         service.setDetailTotal('#fixed-details-total', fixedRmb);
-        service.setDetailTotal('#extra-details-total', extraRmb);
       }
 
       /** 把某张明细表的合计写到卡片标题右侧 */
@@ -255,9 +201,7 @@
         if (d) d.innerHTML = '';
         const f = sharedModule.$('#fixed-details-table');
         if (f) f.innerHTML = '';
-        const x = sharedModule.$('#extra-details-table');
-        if (x) x.innerHTML = '';
-        ['#daily-details-total', '#fixed-details-total', '#extra-details-total'].forEach((sel) => {
+        ['#daily-details-total', '#fixed-details-total'].forEach((sel) => {
           const el = sharedModule.$(sel);
           if (el) el.textContent = '';
         });
@@ -267,17 +211,13 @@
         BUDGET_MODEL,
         DAILY_DETAIL_HEADERS,
         FIXED_DETAIL_HEADERS,
-        EXTRA_DETAIL_HEADERS,
         loadResultsMap,
-        writeResultsMap,
-        saveResult,
         markCurrentResultStale,
         loadResultForMonth,
         buildTable,
         detailPlaceName,
         dailyDetailRow,
         fixedDetailRow,
-        extraDetailRow,
         isExtraDetail,
         splitFixedExtraDetails,
         renderResult,

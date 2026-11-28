@@ -25,8 +25,61 @@ _GIT_COMMAND_TIMEOUT = 30
 _GIT_PUSH_TIMEOUT = 120
 
 
-UPLOAD_DATA_FILES = ("global.json", "months", "defaults.json", "app-state.json")
+_MONTH_FILE = re.compile(r"months/(?:20[0-9]{2}|2100)-(?:0[1-9]|1[0-2])\.json")
 
+
+def _budget_path(name: str) -> bool:
+    return name in {"global.json", "defaults.json"} or bool(_MONTH_FILE.fullmatch(name))
+
+
+def _upload_paths(root: Path, data_relative: str) -> list[str]:
+    data = root / data_relative
+    if data.resolve() != data or (data / "months").resolve() != data / "months":
+        raise app_contracts.RepositoryUploadError("数据目录不能是链接")
+    tracked = _run_git(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", data_relative], root)
+    tracked_paths = {name for name in tracked.stdout.split("\0") if name}
+    paths = tracked_paths.copy()
+    paths.update(f"{data_relative}/{name}" for name in ("global.json", "defaults.json"))
+    months = data / "months"
+    if months.is_dir():
+        paths.update(f"{data_relative}/months/{p.name}" for p in months.iterdir())
+    candidates = []
+    for path in sorted(paths):
+        name = path.removeprefix(data_relative + "/")
+        file = root / path
+        if name == "app-state.json":
+            if not file.exists() and not file.is_symlink() and path in tracked_paths:
+                candidates.append(path)
+        elif _budget_path(name):
+            if file.is_symlink() or file.resolve() != file or (file.exists() and not file.is_file()):
+                raise app_contracts.RepositoryUploadError(f"权威数据文件类型无效：{name}")
+            if file.is_file() or path in tracked_paths:
+                candidates.append(path)
+    return candidates
+
+
+def _remote_tip(root: Path, remote: str, branch: str) -> str:
+    ref = f"refs/heads/{branch}"
+    remote_ref = _run_git(["ls-remote", "--heads", remote, ref], root).stdout.split()
+    if not remote_ref:
+        raise app_contracts.RepositoryUploadError("远程分支尚未建立，请先手动同步项目，再上传预算数据")
+    return remote_ref[0]
+
+
+def _check_outgoing_history(root: Path, tip: str, commit_id: str, data_relative: str) -> bool:
+    if _run_git(["merge-base", "--is-ancestor", tip, commit_id], root, allowed_codes=(0, 1, 128)).returncode:
+        raise app_contracts.RepositoryUploadError("本地分支未包含远程版本，请先手动同步项目")
+    commits = _run_git(["rev-list", f"{tip}..{commit_id}"], root).stdout.split()
+    for commit in commits:
+        diff = _run_git(["diff-tree", "-m", "--root", "-r", "--no-renames", "--no-commit-id",
+                         "--name-status", "-z", commit], root).stdout.split("\0")
+        for status, path in zip(diff[::2], diff[1::2]):
+            name = path.removeprefix(data_relative + "/")
+            allowed = path.startswith(data_relative + "/") and (
+                _budget_path(name) or (name == "app-state.json" and status == "D"))
+            if not allowed:
+                raise app_contracts.RepositoryUploadError("本地有包含非预算数据的待推送提交，请先手动同步项目")
+    return bool(commits)
 
 
 def _git_error_detail(result: subprocess.CompletedProcess[str]) -> str:
@@ -74,7 +127,7 @@ def _repository_context(base_dir: Path) -> tuple[Path, str, str, str]:
     root = Path(root_text).resolve()
     project = base_dir.resolve()
     try:
-        data_relative = (project / "data").resolve().relative_to(root).as_posix()
+        data_relative = (project / "data").relative_to(root).as_posix()
     except ValueError as exc:
         raise app_contracts.RepositoryUploadError("当前项目的 data 目录不在 Git 仓库内，无法上传") from exc
 
@@ -106,35 +159,35 @@ def _upload_data_to_remote(base_dir: Path = app_config.BASE_DIR,
         raise app_contracts.RepositoryUploadError("上传用户数据前必须取得用户明确确认")
     with _repository_upload_lock:
         root, remote, branch, data_relative = _repository_context(base_dir)
-        if not (base_dir / "data").is_dir():
-            raise app_contracts.RepositoryUploadError("项目 data 目录不存在，无法上传")
-
-        candidates = [f"{data_relative}/{name}" for name in UPLOAD_DATA_FILES]
-        upload_paths = []
-        for relative in candidates:
-            absolute = root / Path(relative)
-            tracked = bool(_run_git(["ls-files", "--", relative], root).stdout.strip())
-            if absolute.exists() or tracked:
-                upload_paths.append(relative)
-        if not upload_paths:
-            raise app_contracts.RepositoryUploadError("没有可上传的权威用户数据文件")
-        # 等状态写盘完成，再截取 v2 全局/月份实体与默认配置；汇率缓存和
-        # 本机 legacy 迁移归档均不参与上传。
+        tip = _remote_tip(root, remote, branch)
+        branch_ref = f"refs/heads/{branch}"
+        initial = _run_git(["rev-parse", branch_ref], root).stdout.strip()
+        pending = _check_outgoing_history(root, tip, initial, data_relative)
+        changed = False
+        # commit --only 重新读取工作树，直至提交完成都须持有权威文件锁。
         with app_state.state_disk_lock, app_defaults.defaults_disk_lock:
-            _run_git(["add", "-A", "--", *upload_paths], root)
-        changed = _run_git(
-            ["diff", "--cached", "--quiet", "--", *upload_paths],
-            root,
-            allowed_codes=(0, 1),
-        ).returncode == 1
-        if changed:
-            message = f"保存预算与行程数据 {dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-            _run_git(["commit", "--only", "-m", message, "--", *upload_paths], root)
+            upload_paths = _upload_paths(root, data_relative)
+            if upload_paths:
+                changed = _run_git(["diff", "--quiet", "HEAD", "--", *upload_paths], root,
+                                   allowed_codes=(0, 1)).returncode == 1
+                untracked = _run_git(["ls-files", "--others", "--exclude-standard", "-z", "--", *upload_paths], root)
+                changed = changed or bool(untracked.stdout)
+            if changed:
+                _run_git(["add", "-A", "--", *upload_paths], root)
+                message = f"保存预算与行程数据 {dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+                _run_git(["commit", "--only", "-m", message, "--", *upload_paths], root)
 
-        commit = _run_git(["rev-parse", "--short", "HEAD"], root).stdout.strip()
+        if _run_git(["branch", "--show-current"], root).stdout.strip() != branch:
+            raise app_contracts.RepositoryUploadError("上传期间当前分支已切换，请核对本地提交后重试")
+        commit_id = _run_git(["rev-parse", branch_ref], root).stdout.strip()
+        commit = commit_id[:12]
         try:
+            if commit_id != initial:
+                pending = _check_outgoing_history(root, tip, commit_id, data_relative)
+            if not pending and not upload_paths:
+                raise app_contracts.RepositoryUploadError("没有可上传的权威用户数据文件")
             _run_git(
-                ["push", remote, f"HEAD:refs/heads/{branch}"],
+                ["push", remote, f"{commit_id}:refs/heads/{branch}"],
                 root,
                 timeout=_GIT_PUSH_TIMEOUT,
             )

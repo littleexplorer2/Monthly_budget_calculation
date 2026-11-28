@@ -597,3 +597,18 @@ test('手工固定预算新建入口已停用，统一引导到订阅管理', ()
   assert.equal(JSON.stringify(app.state.defaultsDraft.standards.fixed), before);
   assert.equal(app.defaultsDraftDirty(), false);
 });
+
+test('完整月份保留已从默认目录移除的地点、标准和历史名称', () => {
+  const app = loadAppForTest();
+  app.seed();
+  const doc = app.state.monthsByKey['2026-09'].standards;
+  doc.variable = { Archived: { HKD: 17 } };
+  doc._locations = [{ key: 'Archived', name: '旧地点', category: 'variable', currency: 'HKD' }];
+  doc._location_names = { Archived: '旧地点' };
+  doc._currency_names = { HKD: '旧币种名' };
+  app.resetStandardsToDefault();
+  app.loadOverrides();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.state.standards.variable)), { Archived: { HKD: 17 } });
+  assert.equal(app.state.monthLocationNames.Archived, '旧地点');
+  assert.equal(app.state.monthCurrencyNames.HKD, '旧币种名');
+});

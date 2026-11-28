@@ -86,54 +86,31 @@ def calculate_travel_budget(itinerary, region, year, month,
     total_variable_rmb = 0.0
     variable_details = []
 
-    settle_itinerary = df_itinerary[df_itinerary["is_travel"] == False]
-    for loc, group in settle_itinerary.groupby("location"):
-        budget_standard = variable_std[loc]
-        curr = next(iter(budget_standard.keys()))
-        standard = budget_standard[curr]
-
-        # 当地每天的汇率，按每一天分别换算，最后汇总
-        group_dates = pd.to_datetime(group["date"])
-        rate_series = _rates_for_dates(rates_dict, curr, group_dates)
-
+    if df_itinerary["date"].isna().any() or not df_itinerary["is_travel"].isin([True, False]).all():
+        raise ValueError("行程必须包含有效日期和定居／旅居标记")
+    for (is_travel, loc), group in df_itinerary.groupby(["is_travel", "location"]):
+        standards = travel_std if is_travel else variable_std
+        if loc not in standards:
+            raise ValueError(f"地点 {loc} 的行程类型与预算标准不一致")
+        currency, value = next(iter(standards[loc].items()))
+        daily = value["daily"] if is_travel else value
         day_count = len(group)
-        variable_cost_local = standard * day_count
-        variable_cost_rmb = float((rate_series * standard).sum())
-
-        total_variable_rmb += variable_cost_rmb
+        local_cost = daily * day_count
+        cny_cost = 0.0
+        if daily:
+            daily_rates = _rates_for_dates(rates_dict, currency, group["date"])
+            cny_cost = float((daily_rates * daily).sum())
+        if not math.isfinite(local_cost) or not math.isfinite(cny_cost):
+            raise ValueError(f"地点 {loc} 的月度金额超出有限数范围")
+        total_variable_rmb += cny_cost
         variable_details.append({
             "location": loc,
-            "type": "可变预算",
-            "currency": curr,
+            "type": "旅居每日预算" if is_travel else "可变预算",
+            "currency": currency,
             "day_count": day_count,
-            "daily_standard_local": standard,  # 当地每日预算额
-            "variable_cost_local": variable_cost_local,
-            "variable_cost_rmb": round(variable_cost_rmb, 2)
-        })
-
-    # 4.2 旅居地点的每日预算（按当地 daily * 当日汇率逐日计算）
-    travel_itinerary = df_itinerary[df_itinerary["is_travel"] == True]
-    for loc, group in travel_itinerary.groupby("location"):
-        budget_standard = travel_std[loc]
-        curr = next(iter(budget_standard.keys()))
-        standard = budget_standard[curr]
-
-        group_dates = pd.to_datetime(group["date"])
-        rate_series = _rates_for_dates(rates_dict, curr, group_dates)
-
-        day_count = len(group)
-        travel_daily_local = standard["daily"] * day_count
-        travel_daily_rmb = float((rate_series * standard["daily"]).sum())
-
-        total_variable_rmb += travel_daily_rmb
-        variable_details.append({
-            "location": loc,
-            "type": "旅居每日预算",
-            "currency": curr,
-            "day_count": day_count,
-            "daily_standard_local": standard["daily"],  # 当地每日预算额
-            "variable_cost_local": travel_daily_local,
-            "variable_cost_rmb": round(travel_daily_rmb, 2)
+            "daily_standard_local": daily,
+            "variable_cost_local": local_cost,
+            "variable_cost_rmb": round(cny_cost, 2),
         })
 
     # 5. 计算每月固定费用（按内地/境外每月只计算一次）
@@ -186,8 +163,10 @@ def calculate_travel_budget(itinerary, region, year, month,
         curr = next(iter(budget_standard.keys()))
         standard = budget_standard[curr]
 
-        avg_rate = _average_rate(rates_dict, curr)
         once_local = standard["once"]
+        if not once_local:
+            continue
+        avg_rate = _average_rate(rates_dict, curr)
         once_rmb = once_local * avg_rate
 
         total_fixed_rmb += once_rmb
@@ -202,6 +181,8 @@ def calculate_travel_budget(itinerary, region, year, month,
 
     # 7. 汇总所有费用
     grand_total_rmb = total_variable_rmb + total_fixed_rmb
+    if not math.isfinite(grand_total_rmb):
+        raise ValueError("月度预算合计超出有限数范围")
 
     return {
         "summary": {

@@ -62,7 +62,7 @@ class RateProviderTests(unittest.TestCase):
                 mock.patch.object(provider, "_selected_ca_source", return_value=(None, source)),
                 mock.patch.object(provider, "_ca_path_needs_ascii_copy", return_value=True),
                 mock.patch.object(provider, "_ascii_temp_roots", return_value=[ascii_root]),
-                mock.patch.dict(os.environ, {}, clear=True),
+                mock.patch.object(provider.os, "environ", {}),
             ):
                 configured = provider._configure_windows_ca_bundle()
                 configured_env = os.environ.get("SSL_CERT_FILE")

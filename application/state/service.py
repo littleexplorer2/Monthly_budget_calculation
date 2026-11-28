@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import sys
 import re
 import threading
 from application import config as app_config
 from application import contracts as app_contracts
+from core.budget import normalize_annual_amounts
 
 
-APP_STATE_FILE = app_config.BASE_DIR / "data" / "app-state.json"
+APP_STATE_FILE = app_config.DATA_DIR / "app-state.json"
 
 
 
@@ -67,19 +69,10 @@ def _normalize_annual_budgets(raw: dict | None) -> dict:
             raise ValueError(f"annualBudgetsByYear 年份无效：{raw_year!r}")
         if not isinstance(raw_amounts, dict):
             raise ValueError(f"annualBudgetsByYear.{year} 必须是币种金额对象")
-        amounts: dict[str, float] = {}
-        for raw_currency, raw_amount in raw_amounts.items():
-            currency = str(raw_currency).strip().upper()
-            if not re.fullmatch(r"[A-Z]{2,6}", currency):
-                raise ValueError(f"annualBudgetsByYear.{year} 币种代码无效：{raw_currency!r}")
-            if currency in amounts:
-                raise ValueError(f"annualBudgetsByYear.{year} 币种重复：{currency}")
-            if (isinstance(raw_amount, bool) or not isinstance(raw_amount, (int, float))
-                    or not math.isfinite(float(raw_amount)) or float(raw_amount) < 0):
-                raise ValueError(
-                    f"annualBudgetsByYear.{year}.{currency} 必须是非负有限数字"
-                )
-            amounts[currency] = float(raw_amount)
+        try:
+            amounts = normalize_annual_amounts(raw_amounts, path=f"annualBudgetsByYear.{year}")
+        except ValueError as exc:
+            raise ValueError(f"annualBudgetsByYear.{year}：{exc}") from exc
         if amounts:
             out[year] = amounts
     return out
@@ -152,7 +145,7 @@ def _compact_annual_results(raw: dict | None) -> dict:
             raise ValueError(f"annualResultsByYear.{year}.summary 必须是对象")
         total = summary.get("全年预算合计(人民币)")
         if (isinstance(total, bool) or not isinstance(total, (int, float))
-                or not math.isfinite(float(total)) or float(total) < 0):
+                or not (-sys.float_info.max <= total <= sys.float_info.max) or float(total) < 0):
             raise ValueError(
                 f"annualResultsByYear.{year}.summary.全年预算合计(人民币) 必须是非负有限数字"
             )
@@ -173,7 +166,7 @@ def _compact_annual_results(raw: dict | None) -> dict:
             for field in ("amount", "cny_amount"):
                 value = row.get(field)
                 if (isinstance(value, bool) or not isinstance(value, (int, float))
-                        or not math.isfinite(float(value)) or float(value) < 0):
+                        or not (-sys.float_info.max <= value <= sys.float_info.max) or float(value) < 0):
                     raise ValueError(f"{path}.{field} 必须是非负有限数字")
             rate = row.get("average_rate")
             if rate is None:
@@ -181,7 +174,7 @@ def _compact_annual_results(raw: dict | None) -> dict:
                     raise ValueError(f"{path}.average_rate 缺失")
                 expected_cny = 0.0
             elif (isinstance(rate, bool) or not isinstance(rate, (int, float))
-                  or not math.isfinite(float(rate)) or float(rate) <= 0):
+                  or not (-sys.float_info.max <= rate <= sys.float_info.max) or float(rate) <= 0):
                 raise ValueError(f"{path}.average_rate 必须是正有限数字")
             else:
                 expected_cny = round(float(row["amount"]) * float(rate), 2)
@@ -249,7 +242,7 @@ def _month_state_key(raw_month, field: str) -> str:
 
 def _state_amount(value, path: str, *, positive: bool = False) -> float:
     if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(float(value))
+            or not (-sys.float_info.max <= value <= sys.float_info.max)
             or (float(value) <= 0 if positive else float(value) < 0)):
         qualifier = "正有限数字" if positive else "非负有限数字"
         raise ValueError(f"{path} 必须是{qualifier}")
@@ -321,7 +314,7 @@ def _normalize_subscriptions(raw: dict | None) -> dict:
                 raise ValueError(f"{item_path}.id 重复：{item_id}")
             seen_ids.add(item_id)
             currency = raw_item.get("currency")
-            if currency not in _MANAGED_CURRENCIES:
+            if not isinstance(currency, str) or currency not in _MANAGED_CURRENCIES:
                 raise ValueError(f"{item_path}.currency 仅支持 CNY / HKD / USD")
             cycle = raw_item.get("cycle")
             if cycle not in ("monthly", "yearly"):
@@ -333,7 +326,7 @@ def _normalize_subscriptions(raw: dict | None) -> dict:
             if not isinstance(include_by_default, bool):
                 raise ValueError(f"{item_path}.includeByDefault 必须是布尔值")
             applies_to = app_contracts.normalize_subscription_applies_to(
-                raw_item.get("appliesTo"), f"{item_path}.appliesTo",
+                raw_item, f"{item_path}.appliesTo",
             )
             items.append({
                 "id": item_id,
@@ -402,7 +395,7 @@ def _normalize_asset_portfolios(raw: dict | None) -> dict:
             raise ValueError(f"{path}.rates 包含未知币种：{', '.join(sorted(unknown_rates))}")
         cny_rate = raw_rates.get("CNY", 1)
         if (isinstance(cny_rate, bool) or not isinstance(cny_rate, (int, float))
-                or float(cny_rate) != 1.0):
+                or cny_rate != 1.0):
             raise ValueError(f"{path}.rates.CNY 必须是 1")
         rates = {"CNY": 1.0}
         for currency in ("HKD", "USD"):
@@ -437,7 +430,7 @@ def _normalize_asset_portfolios(raw: dict | None) -> dict:
             if purpose not in ("spending", "reserve", "other"):
                 raise ValueError(f"{item_path}.purpose 必须是 spending、reserve 或 other")
             currency = raw_item.get("currency")
-            if currency not in _MANAGED_CURRENCIES:
+            if not isinstance(currency, str) or currency not in _MANAGED_CURRENCIES:
                 raise ValueError(f"{item_path}.currency 仅支持 CNY / HKD / USD")
             items.append({
                 "id": item_id,
@@ -500,15 +493,6 @@ def _normalize_app_state(raw: dict | None) -> dict:
             "annualResultsByYear", "assetPortfoliosById"):
         if field in raw and raw[field] is not None and not isinstance(raw[field], dict):
             raise ValueError(f"app-state.{field} 必须是对象")
-    itin_in = raw.get("itineraryByMonth")
-    if isinstance(itin_in, dict):
-        cleaned = {}
-        for raw_month, month_itin in itin_in.items():
-            month = _month_state_key(raw_month, "itineraryByMonth")
-            if not isinstance(month_itin, dict):
-                raise ValueError(f"itineraryByMonth.{month} 必须是对象")
-            cleaned[month] = _exclusive_itinerary_month(month_itin)
-        state["itineraryByMonth"] = cleaned
     val = raw.get("optionsByMonth")
     if isinstance(val, dict):
         options = {}
@@ -563,40 +547,6 @@ def _ranges_from_days(days: list[str]) -> list[dict]:
         start = prev = day
     ranges.append({"start": start, "end": prev})
     return ranges
-
-
-
-def _exclusive_itinerary_month(month) -> dict:
-    """同一天只属于一个地点：更短的日期段优先，避免香港大段覆盖深圳空隙。"""
-    if not isinstance(month, dict):
-        return {}
-    owners: dict[str, tuple[str, int]] = {}
-    for loc, ranges in month.items():
-        if not isinstance(ranges, list):
-            continue
-        loc_key = str(loc)
-        for rng in ranges:
-            if not isinstance(rng, dict):
-                continue
-            days = _iter_days(rng.get("start"), rng.get("end"))
-            length = len(days)
-            if not length:
-                continue
-            for day in days:
-                prev = owners.get(day)
-                if prev is None or length < prev[1]:
-                    owners[day] = (loc_key, length)
-    claimed: dict[str, list[str]] = {}
-    for day, (loc, _) in owners.items():
-        claimed.setdefault(loc, []).append(day)
-    out = {}
-    for loc in month:
-        loc_key = str(loc)
-        if loc_key in claimed:
-            out[loc_key] = _ranges_from_days(claimed.pop(loc_key))
-    for loc_key, days in claimed.items():
-        out[loc_key] = _ranges_from_days(days)
-    return out
 
 
 

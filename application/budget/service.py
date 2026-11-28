@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
-import math
-import re
 from application import contracts as app_contracts
 from application import defaults as app_defaults
 from application import metadata as app_metadata
 from application import rates as app_rates
+from application import state as app_state
 from core import budget as budget_core
 from core import rates as rates_core
 from .inputs import required_currencies
@@ -95,24 +93,15 @@ def _expand_itinerary(entries: list[app_contracts.ItineraryEntryIn], year: int, 
 def api_annual_budget(req: app_contracts.AnnualBudgetRequest):
     """用各币种实际交易日 Close 年平均值计算全年预算。"""
     start, end = app_contracts.annual_bounds(req.year)
-    amounts: dict[str, float] = {}
-    for raw_currency, raw_amount in req.amounts.items():
-        currency = str(raw_currency).strip().upper()
-        if not re.fullmatch(r"[A-Z]{2,6}", currency):
-            raise ValueError(f"币种代码无效：{raw_currency}（应为 2-6 位字母，如 EUR）")
-        if currency in amounts:
-            raise ValueError(f"全年预算币种重复：{currency}")
-        if (isinstance(raw_amount, bool) or not isinstance(raw_amount, (int, float))
-                or not math.isfinite(float(raw_amount)) or float(raw_amount) < 0):
-            raise ValueError(f"全年预算 {currency} 金额必须是非负有限数")
-        amounts[currency] = float(raw_amount)
-
+    amounts = budget_core.normalize_annual_amounts(req.amounts)
+    unsupported = set(amounts) - set(app_metadata.CURRENCY_PRIORITY)
+    if unsupported:
+        raise ValueError("全年预算只支持 CNY、HKD、USD：" + "、".join(sorted(unsupported)))
     curr_list = app_metadata.sort_currencies(amounts)
-    rates, errors = app_rates.fetch_annual_close_rates(curr_list, start, end)
-    blocking = [currency for currency, amount in amounts.items() if amount > 0 and currency in errors]
-    if blocking:
-        detail = "；".join(f"{currency}: {errors[currency]}" for currency in blocking)
-        raise app_contracts.RateFetchError(detail)
+    needed = [currency for currency in curr_list if amounts[currency] > 0 or currency == "CNY"]
+    rates, errors = app_rates.fetch_annual_close_rates(needed, start, end)
+    if errors:
+        raise app_contracts.RateFetchError("；".join(f"{currency}: {error}" for currency, error in errors.items()))
 
     stats = rates_core.annual_rate_stats(rates, curr_list)
     averages = {currency: row["average"] for currency, row in stats.items()}
@@ -168,8 +157,6 @@ def api_calculate(req: app_contracts.CalculateRequest):
         rates_dict=rates,
         resolved_standards=resolved_standards,
     )
-    # 底层行情只用于本次计算，不能进入 HTTP 响应或后续状态快照。
-    result.pop("rates_dict", None)
     result["warnings"] = warnings
     result["deduped_entries"] = dup_count
     result["rate_source"] = rate_source
@@ -178,9 +165,6 @@ def api_calculate(req: app_contracts.CalculateRequest):
 
 def api_calculate_stored_month(month: str, req: app_contracts.StoredMonthCalculateIn):
     """以已落盘月份实体为唯一输入计算，并用同一 revision CAS 保存结果。"""
-    # 局部导入避免 state 与预算用例在模块装配阶段形成静态循环。
-    from application import state as app_state
-
     document = app_state.load_month(month)
     if document is None:
         raise app_contracts.ResourceNotFoundError(f"月份 {month} 不存在，请先确认新增月份")
@@ -210,7 +194,7 @@ def api_calculate_stored_month(month: str, req: app_contracts.StoredMonthCalcula
             if item["appliesTo"][region]:
                 fixed[region][item["currency"]] += amount
 
-    standards = copy.deepcopy(document["standards"])
+    standards = dict(document["standards"])
     standards["fixed"] = fixed
     standards["extra"] = {"CNY": 0.0, "HKD": 0.0, "USD": 0.0}
     options = document["options"]

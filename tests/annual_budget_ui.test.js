@@ -326,3 +326,24 @@ test('全年汇率强制刷新不完整时保留已有有效总额', async () =>
     '失败的刷新不应把有效年度结果持久化为过期',
   );
 });
+
+test('年度请求发出后继续输入，旧响应不能还原金额或复活旧总额', async () => {
+  const year = new Date().getFullYear();
+  let finish;
+  const { app, doc } = await initializedApp({
+    annualBudget: () => new Promise((resolve) => { finish = resolve; }),
+  });
+  app.renderAnnualBudget();
+  const input = annualInput(doc, 'CNY');
+  input.value = '10';
+  input.dispatchEvent({ type: 'input', bubbles: true });
+  const pending = app.calculateAnnualBudget({ automatic: true });
+  await waitFor(() => !!finish, '未收到年度请求');
+  input.value = '20';
+  input.dispatchEvent({ type: 'input', bubbles: true });
+  finish({ year, summary: { '全年预算合计(人民币)': 10 }, details: [] });
+  assert.equal(await pending, false);
+  assert.equal(app.state.annualBudgetsByYear[year].CNY, 20);
+  assert.equal(input.value, '20');
+  assert.notEqual(doc.querySelector('#annual-budget-status').textContent, '已计算');
+});

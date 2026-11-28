@@ -43,14 +43,6 @@
         return out;
       }
 
-      function exclusiveAllMonths(map) {
-        const out = {};
-        for (const [month, itin] of Object.entries(map && typeof map === 'object' ? map : {})) {
-          out[month] = service.exclusiveItineraryMonth(itin);
-        }
-        return out;
-      }
-
       function daysOwnedByOthers(exceptLoc) {
         const days = new Set();
         const itin = service.currentItinerary();
@@ -98,7 +90,7 @@
         }
         if (!added) { feedbackModule.toast('该时间段已存在', 'warn'); return; }
         const skipped = wanted.length - free.length;
-        persistenceModule.saveState();
+        persistenceModule.saveState(['itinerary']);
         calendarModule.renderCalendar();
         service.renderItinerary();
         const label = pieces.map((p) => `${p.start} ~ ${p.end}`).join('，');
@@ -158,7 +150,6 @@
 
       Object.assign(service, {
         exclusiveItineraryMonth,
-        exclusiveAllMonths,
         daysOwnedByOthers,
         currentItinerary,
         ensureCurrentItinerary,

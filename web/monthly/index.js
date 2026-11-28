@@ -120,11 +120,16 @@
             body: { base_revision: stored.revision },
             timeout: 180000,
           });
-          persistenceModule.acceptSavedMonth(response.month);
+          if (!state.monthsByKey[requestMonthKey] || !persistenceModule.acceptSavedMonth(response.month, {}, requestMonthKey)) return false;
+          const result = state.monthsByKey[requestMonthKey].result;
           if (service.monthKey() === requestMonthKey) {
-            state.calcResult = response.month.result;
+            state.calcResult = result;
             resultsModule.renderResult();
             if (!automatic) navigationModule.openBudgetTab('result');
+          }
+          if (result && result.stale) {
+            feedbackModule.toast('计算期间月份输入已修改，请重新计算', 'warn');
+            return false;
           }
           if (!automatic) feedbackModule.toast('预算已按当前月份修订计算并保存', 'success');
           return true;
@@ -195,10 +200,8 @@
         }
         if (createsMonth) {
           try {
-            const ensured = await apiModule.api(`/api/months/${encodeURIComponent(targetKey)}/ensure`, {
-              method: 'POST', body: { defaults_revision: state.meta.defaults_revision }, timeout: 15000,
-            });
-            persistenceModule.acceptSavedMonth(ensured.month);
+            const ensured = await persistenceModule.requestMonthCreation(targetKey);
+            persistenceModule.acceptSavedMonth(ensured);
           } catch (err) {
             feedbackModule.toast(`新增月份失败：${err.message}`, 'error');
             return false;

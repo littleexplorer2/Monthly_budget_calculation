@@ -24,6 +24,17 @@ class AtomicStorageTests(unittest.TestCase):
                 atomic_write_text(target, '{"中文":"完整内容"}\n')
             self.assertEqual(target.read_text(encoding="utf-8"), '{"中文":"完整内容"}\n')
 
+    def test_write_or_fsync_failure_removes_partial_private_file(self):
+        for operation in ("write", "fsync"):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as temp:
+                target = Path(temp) / "state.json"
+                target.write_bytes(b"old")
+                with mock.patch.object(storage_files.os, operation, side_effect=OSError("disk full")):
+                    with self.assertRaisesRegex(OSError, "disk full"):
+                        atomic_write_text(target, "new")
+                self.assertEqual(target.read_bytes(), b"old")
+                self.assertEqual(list(target.parent.iterdir()), [target])
+
     def test_replace_failure_keeps_old_file_and_removes_pending_temp(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "state.json"

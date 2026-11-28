@@ -8,7 +8,6 @@
     create({ feedback: feedbackModule, persistence: persistenceModule, shared: sharedModule, standards: standardsModule, standardsView: standardsViewModule, state: stateModule }, service = {}) {
       const { state } = stateModule;
       let fallbackId = 0;
-      const runtime = { initializedDrafts: new Set() };
 
       function monthKey() {
         return `${state.year}-${sharedModule.pad2(state.month)}`;
@@ -102,68 +101,6 @@
         return true;
       }
 
-      function cloneForNextMonth(snapshot) {
-        const meta = state.meta || {};
-        const retiredIds = new Set(
-          snapshot && Array.isArray(snapshot.retiredIds)
-            ? snapshot.retiredIds.map((id) => String(id)) : [],
-        );
-        const previousItems = snapshot && Array.isArray(snapshot.items) ? snapshot.items : [];
-        const catalog = service.defaultCatalogConfigured(meta)
-          && Object.prototype.hasOwnProperty.call(meta, 'default_subscriptions')
-          && Array.isArray(meta.default_subscriptions) ? meta.default_subscriptions : null;
-        if (catalog) {
-          const defaultsById = new Map(catalog.map((item) => [String(item.id), item]));
-          const inherited = [];
-          const inheritedIds = new Set();
-          for (const previous of previousItems) {
-            const id = String(previous.id);
-            const item = defaultsById.get(id);
-            if (retiredIds.has(id) || !previous.includeByDefault || !item || !item.includeByDefault) {
-              retiredIds.add(id);
-              continue;
-            }
-            inheritedIds.add(id);
-            const next = service.monthItemFromDefault(item);
-            // 默认目录提供每个新月份的标准金额；当月单独改过的金额不会向后传播。
-            // 只在本月新增、尚未进入目录的项目仍按当前定义延续。
-            next.included = true;
-            next.includeByDefault = true;
-            next.appliesTo = service.normalizeAppliesTo(previous);
-            inherited.push(next);
-          }
-          for (const item of catalog) {
-            const id = String(item.id);
-            if (item.includeByDefault && !inheritedIds.has(id) && !retiredIds.has(id)) {
-              inherited.push(service.monthItemFromDefault(item));
-            }
-          }
-          return { items: inherited, retiredIds: Array.from(retiredIds) };
-        }
-        const inherited = [];
-        for (const item of previousItems) {
-          const id = String(item.id);
-          if (retiredIds.has(id) || !item.includeByDefault) {
-            retiredIds.add(id);
-            continue;
-          }
-          inherited.push({
-            id,
-            name: String(item.name),
-            currency: sharedModule.EXTRA_CURRENCIES.includes(item.currency) ? item.currency : 'CNY',
-            cycle: item.cycle === 'yearly' ? 'yearly' : 'monthly',
-            amount: Math.max(0, Number(item.amount) || 0),
-            included: true,
-            includeByDefault: true,
-            appliesTo: service.normalizeAppliesTo(item),
-          });
-        }
-        return {
-          items: inherited,
-          retiredIds: Array.from(retiredIds),
-        };
-      }
-
       function monthItemFromDefault(item) {
         const includeByDefault = !!item.includeByDefault;
         return {
@@ -178,39 +115,13 @@
         };
       }
 
-      function legacySnapshot() {
-        // 旧手工固定/额外预算不自动伪装成订阅。历史月份由用户逐月补录。
-        return { items: [], retiredIds: [] };
-      }
-
-      function previousSnapshot(key) {
-        const map = state.monthsByKey || {};
-        const previousKey = Object.keys(map)
-          .filter((candidate) => candidate < key && map[candidate]
-            && map[candidate].subscriptions && Array.isArray(map[candidate].subscriptions.items))
-          .sort()
-          .at(-1);
-        return previousKey ? map[previousKey].subscriptions : null;
-      }
-
-      /**
-       * 月份首次创建时继承最近过去月份。普通月内编辑只改当前快照；
-       * 唯一例外是明确确认的永久取消，它会从取消月之后传播墓碑。
-       */
-      function ensureMonth(key = service.monthKey()) {
-        const entity = persistenceModule.ensureLocalMonthDraft(key);
-        if (entity.revision > 0 && entity.subscriptions && Array.isArray(entity.subscriptions.items)) {
-          return entity.subscriptions;
-        }
-        if (!runtime.initializedDrafts.has(key)) {
-          const previous = service.previousSnapshot(key);
-          entity.subscriptions = previous
-            ? service.cloneForNextMonth(previous)
-            : (service.defaultCatalogConfigured()
-              ? service.cloneForNextMonth({ items: [], retiredIds: [] }) : service.legacySnapshot());
-          runtime.initializedDrafts.add(key);
-        }
-        return entity.subscriptions;
+      // 未联网或等待首次建月时，草稿只保存该页的显式编辑。继承由服务端 ensure 完成。
+      function mergeDraft(inherited, draft) {
+        const retired = new Set([...(inherited.retiredIds ?? []), ...(draft.retiredIds ?? [])]);
+        const items = new Map(inherited.items.map((item) => [item.id, item]));
+        for (const item of draft.items) items.set(item.id, item);
+        for (const id of retired) items.delete(id);
+        return { items: [...items.values()], retiredIds: [...retired] };
       }
 
       /** 纯读取当前快照；渲染、汇总和打开默认弹窗都不得因此创建月份。 */
@@ -222,8 +133,7 @@
       }
 
       function editableSnapshot() {
-        const key = service.monthKey();
-        return service.ensureMonth(key);
+        return persistenceModule.ensureLocalMonthDraft(service.monthKey()).subscriptions;
       }
 
       function updateFutureLifecycle(id, sourceKey, activeItem = null) {
@@ -562,9 +472,7 @@
 
       function commit(message, options = {}) {
         const total = service.syncCurrentMonth();
-        standardsModule.saveOverrides();
-        persistenceModule.markMonthDirty('subscriptions');
-        persistenceModule.saveState();
+        persistenceModule.saveState(['subscriptions']);
         standardsViewModule.renderStandards();
         if (options.renderList === false) service.renderSummary(service.monthSnapshot(), total);
         else service.render();
@@ -654,7 +562,6 @@
       }
 
       Object.assign(service, {
-        runtime,
         monthKey,
         createId,
         defaultCatalogConfigured,
@@ -663,11 +570,8 @@
         applicabilitySummary,
         applicabilityFieldHtml,
         updateApplicability,
-        cloneForNextMonth,
         monthItemFromDefault,
-        legacySnapshot,
-        previousSnapshot,
-        ensureMonth,
+        mergeDraft,
         monthSnapshot,
         editableSnapshot,
         totals,

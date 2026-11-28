@@ -4,10 +4,10 @@
 (function register(registry) {
   'use strict';
   registry.persistence = Object.freeze({
-    dependencies: Object.freeze(["http","feedback","itinerary","lifecycle","monthly","results","shared","standards","state"]),
-    create({ http: apiModule, feedback: feedbackModule, itinerary: itineraryModule, lifecycle: lifecycleModule, monthly: monthlyModule, results: resultsModule, shared: sharedModule, standards: standardsModule, state: stateModule }, service = {}) {
+    dependencies: Object.freeze(["http","feedback","itinerary","lifecycle","monthly","results","shared","standards","state","subscriptions"]),
+    create({ http: apiModule, feedback: feedbackModule, itinerary: itineraryModule, lifecycle: lifecycleModule, monthly: monthlyModule, results: resultsModule, shared: sharedModule, standards: standardsModule, state: stateModule, subscriptions: subscriptionsModule }, service = {}) {
       const { state } = stateModule;
-      const MONTH_FIELDS = Object.freeze(['itinerary', 'options', 'standards', 'subscriptions', 'result']);
+      const MONTH_FIELDS = Object.freeze(['itinerary', 'options', 'standards', 'subscriptions']);
       const GLOBAL_FIELDS = Object.freeze(['annualBudgetsByYear', 'annualResultsByYear', 'assetPortfoliosById']);
       const STORE_KEY = 'budget-web-state-v2';
       const UNSYNCED_KEY = 'budget-web-state-v2-unsynced';
@@ -16,29 +16,30 @@
       const runtime = {
         persistTimer: null,
         persistChain: Promise.resolve(),
-        pendingPersistScope: null,
         serverStateReady: false,
+        localMirrorReady: false,
+        monthConflicts: Object.create(null),
+        globalConflicts: new Map(),
+        pendingRetirements: new Map(),
         serverMonthBaselines: Object.create(null),
         globalBaseline: null,
         dirtyMonthFields: Object.create(null),
         dirtyGlobalFields: new Set(),
-        activeMonthWrites: new Set(),
-        activeGlobalWrite: false,
-        sessionMonthlyTouched: false,
-        sessionAnnualTouched: false,
       };
 
       function sameValue(left, right) {
-        return JSON.stringify(left) === JSON.stringify(right);
+        if (left === right) return true;
+        if (!left || !right || typeof left !== 'object' || typeof right !== 'object'
+            || Array.isArray(left) !== Array.isArray(right)) return false;
+        const keys = Object.keys(left);
+        return keys.length === Object.keys(right).length && keys.every((key) => (
+          Object.hasOwn(right, key) && sameValue(left[key], right[key])
+        ));
       }
 
       function compactResult(result) {
         if (!result || typeof result !== 'object') return result == null ? null : {};
         return Object.fromEntries(Object.entries(result).filter(([key]) => !['rates', 'rates_dict'].includes(key)));
-      }
-
-      function compactResultsMap(map) {
-        return Object.fromEntries(Object.entries(map || {}).map(([key, value]) => [key, service.compactResult(value)]));
       }
 
       function cleanAnnualBudgetsMap(map) {
@@ -110,24 +111,24 @@
         return entity;
       }
 
-      function currentMonthEntity({ create = false } = {}) {
-        const key = monthlyModule.monthKey();
-        return state.monthsByKey[key] || (create ? service.ensureLocalMonthDraft(key) : null);
-      }
-
       function markMonthDirty(field, key = monthlyModule.monthKey()) {
         if (!MONTH_FIELDS.includes(field)) throw new Error(`未知月份字段：${field}`);
-        service.ensureLocalMonthDraft(key);
+        const current = service.ensureLocalMonthDraft(key);
+        const blocked = runtime.monthConflicts[key];
+        if (blocked && blocked.has(field) && !sameValue(current[field], blocked.get(field))) blocked.delete(field);
         if (!runtime.dirtyMonthFields[key]) runtime.dirtyMonthFields[key] = new Set();
         runtime.dirtyMonthFields[key].add(field);
-        runtime.sessionMonthlyTouched = true;
         service.writeLocalCache(service.snapshotBundle());
       }
 
       function markGlobalDirty(field) {
         if (!GLOBAL_FIELDS.includes(field)) throw new Error(`未知全局字段：${field}`);
+        for (const [key, conflict] of runtime.globalConflicts) {
+          if (conflict.field === field && !sameValue((state[field] || {})[conflict.id], conflict.value)) {
+            runtime.globalConflicts.delete(key);
+          }
+        }
         runtime.dirtyGlobalFields.add(field);
-        runtime.sessionAnnualTouched = true;
         service.writeLocalCache(service.snapshotBundle());
       }
 
@@ -139,10 +140,22 @@
         };
       }
 
+      function changedKeys(before, after) {
+        return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+          .filter((id) => !sameValue(before[id], after[id]));
+      }
+
       function snapshotBundle() {
         const dirtyMonths = {};
         for (const [key, fields] of Object.entries(runtime.dirtyMonthFields)) {
           if (fields && fields.size) dirtyMonths[key] = Array.from(fields);
+        }
+        const global = service.globalData();
+        const globalBase = {};
+        for (const field of runtime.dirtyGlobalFields) {
+          const base = runtime.globalBaseline?.[field];
+          if (base) globalBase[field] = Object.fromEntries(changedKeys(base, global[field])
+            .map((id) => [id, base[id] ?? null]));
         }
         return {
           schemaVersion: 2,
@@ -152,9 +165,9 @@
             schemaVersion: 2,
             revision: state.globalRevision || 0,
             selectedMonth: state.year && state.month ? monthlyModule.monthKey() : null,
-            ...service.globalData(),
+            ...global,
           },
-          dirty: { months: dirtyMonths, global: Array.from(runtime.dirtyGlobalFields) },
+          dirty: { months: dirtyMonths, global: Array.from(runtime.dirtyGlobalFields), globalBase },
         };
       }
 
@@ -169,18 +182,30 @@
             delete snap.months[keys[index]];
             keys.splice(index, 1);
           }
-          localStorage.setItem(STORE_KEY, JSON.stringify(snap));
+          const serialized = JSON.stringify(snap);
+          const journalKey = UNSYNCED_KEY + '-' + lifecycleModule.TAB_ID;
           const hasDirty = Object.keys(snap.dirty.months || {}).length || (snap.dirty.global || []).length;
-          if (hasDirty) localStorage.setItem(UNSYNCED_KEY, '1');
-          else localStorage.removeItem(UNSYNCED_KEY);
+          if (hasDirty) {
+            const journal = { ...snap, months: {}, global: { revision: snap.global.revision } };
+            for (const month of Object.keys(snap.dirty.months)) journal.months[month] = snap.months[month];
+            for (const field of snap.dirty.global) {
+              const map = snap.global[field];
+              const base = snap.dirty.globalBase?.[field];
+              journal.global[field] = base ? Object.fromEntries(Object.keys(base)
+                .filter((id) => Object.hasOwn(map, id)).map((id) => [id, map[id]])) : map;
+            }
+            localStorage.setItem(journalKey, JSON.stringify(journal));
+          } else localStorage.removeItem(journalKey);
+          // 旧版未同步镜像由启动恢复流程接管；其它标签页只能清理自己的草稿。
+          if (localStorage.getItem(UNSYNCED_KEY) !== '1') localStorage.setItem(STORE_KEY, serialized);
         } catch (err) {
           console.warn('本机 v2 状态镜像写入失败', err);
         }
       }
 
-      function readLocalBundle() {
+      function readLocalBundle(key = STORE_KEY) {
         try {
-          const raw = localStorage.getItem(STORE_KEY);
+          const raw = localStorage.getItem(key);
           if (!raw) return null;
           const parsed = JSON.parse(raw);
           return parsed && parsed.schemaVersion === 2 ? parsed : null;
@@ -201,18 +226,53 @@
         state.assetPortfoliosById = sharedModule.deepClone(globalState.assetPortfoliosById || {});
         runtime.serverMonthBaselines = sharedModule.deepClone(months);
         runtime.globalBaseline = sharedModule.deepClone(globalState);
+        runtime.monthConflicts = Object.create(null);
+        runtime.globalConflicts.clear();
         runtime.serverStateReady = true;
+        runtime.localMirrorReady = true;
         runtime.dirtyMonthFields = Object.create(null);
         runtime.dirtyGlobalFields = new Set();
         return globalState.selectedMonth || null;
       }
 
-      function acceptSavedMonth(document) {
-        if (!document || document.schemaVersion !== 2 || !document.month) return;
-        state.monthsByKey[document.month] = sharedModule.deepClone(document);
-        runtime.serverMonthBaselines[document.month] = sharedModule.deepClone(document);
-        delete runtime.dirtyMonthFields[document.month];
+      function validateDocument(document, month = null) {
+        const fields = month ? MONTH_FIELDS : GLOBAL_FIELDS;
+        if (document?.schemaVersion !== 2 || !Number.isSafeInteger(document.revision)
+            || document.revision < (month ? 1 : 0)
+            || !fields.every((field) => document[field] && typeof document[field] === 'object'
+              && !Array.isArray(document[field]))
+            || (month && (document.month !== month || !Object.hasOwn(document, 'result')))) {
+          throw new Error('服务器未返回完整有效的保存版本，请刷新后重试');
+        }
+        return document;
+      }
+
+      function acceptSavedMonth(document, sent = {}, expectedMonth = document?.month) {
+        if (!expectedMonth) return false;
+        validateDocument(document, expectedMonth);
+        const key = document.month;
+        const baseline = runtime.serverMonthBaselines[key];
+        if (baseline && baseline.revision > document.revision) return false;
+        const dirty = runtime.dirtyMonthFields[key];
+        const current = state.monthsByKey[key];
+        const currentData = dirty?.size ? service.monthData(current) : {};
+        const merged = sharedModule.deepClone(document);
+        for (const field of Array.from(dirty || [])) {
+          if (Object.hasOwn(sent, field) && sameValue(currentData[field], sent[field])) {
+            dirty.delete(field);
+          } else {
+            merged[field] = sharedModule.deepClone(current[field]);
+          }
+        }
+        if (dirty && !dirty.size) delete runtime.dirtyMonthFields[key];
+        if (dirty?.size && merged.result) {
+          merged.result.stale = true;
+          merged.result.staleReason = '月份输入已更新，请重新计算';
+        }
+        state.monthsByKey[key] = merged;
+        runtime.serverMonthBaselines[key] = sharedModule.deepClone(document);
         service.writeLocalCache(service.snapshotBundle());
+        return true;
       }
 
       function applyLocalRecovery(bundle) {
@@ -224,7 +284,9 @@
           const target = state.monthsByKey[key] || service.ensureLocalMonthDraft(key);
           for (const field of fields) {
             if (!MONTH_FIELDS.includes(field)) continue;
-            target[field] = sharedModule.deepClone(cached[field]);
+            target[field] = field === 'subscriptions' && cached.revision === 0
+              ? subscriptionsModule.mergeDraft(target.subscriptions, cached.subscriptions)
+              : sharedModule.deepClone(cached[field]);
             if (!runtime.dirtyMonthFields[key]) runtime.dirtyMonthFields[key] = new Set();
             runtime.dirtyMonthFields[key].add(field);
           }
@@ -232,7 +294,17 @@
         }
         for (const field of bundle.dirty.global || []) {
           if (!GLOBAL_FIELDS.includes(field)) continue;
-          state[field] = sharedModule.deepClone((bundle.global || {})[field] || {});
+          const map = bundle.global?.[field] || {};
+          const base = bundle.dirty.globalBase?.[field];
+          if (base) {
+            for (const id of Object.keys(base)) {
+              if (Object.hasOwn(map, id)) state[field][id] = sharedModule.deepClone(map[id]);
+              else delete state[field][id];
+            }
+          } else {
+            // 旧草稿只记录整组数据；恢复提示会列出这一覆盖范围。
+            state[field] = sharedModule.deepClone(map);
+          }
           runtime.dirtyGlobalFields.add(field);
           recovered = true;
         }
@@ -240,6 +312,7 @@
       }
 
       function applyOfflineBundle(bundle) {
+        runtime.localMirrorReady = true;
         if (!bundle || bundle.schemaVersion !== 2) return null;
         state.monthsByKey = sharedModule.deepClone(bundle.months || {});
         const globalState = bundle.global || {};
@@ -253,6 +326,15 @@
         }
         runtime.dirtyGlobalFields = new Set(((bundle.dirty && bundle.dirty.global) || [])
           .filter((field) => GLOBAL_FIELDS.includes(field)));
+        runtime.globalBaseline = sharedModule.deepClone(globalState);
+        for (const field of runtime.dirtyGlobalFields) {
+          const base = bundle.dirty.globalBase?.[field];
+          if (!base) { delete runtime.globalBaseline[field]; continue; }
+          for (const [id, value] of Object.entries(base)) {
+            if (value === null) delete runtime.globalBaseline[field][id];
+            else runtime.globalBaseline[field][id] = sharedModule.deepClone(value);
+          }
+        }
         return globalState.selectedMonth || null;
       }
 
@@ -262,11 +344,16 @@
         const dirty = runtime.dirtyMonthFields[key] || new Set();
         const merged = sharedModule.deepClone(latest);
         const conflicts = [];
+        const differentMonth = baseline.createdAt && latest.createdAt !== baseline.createdAt;
+        const blocked = new Map();
         for (const field of Array.from(dirty)) {
           const baseValue = baseline[field];
           const localValue = local[field];
           const latestValue = latest[field];
-          if (service.sameValue(latestValue, baseValue)) {
+          if (differentMonth && !sameValue(localValue, latestValue)) {
+            merged[field] = sharedModule.deepClone(localValue);
+            conflicts.push(field);
+          } else if (service.sameValue(latestValue, baseValue)) {
             merged[field] = sharedModule.deepClone(localValue);
           } else if (service.sameValue(localValue, baseValue) || service.sameValue(localValue, latestValue)) {
             dirty.delete(field);
@@ -275,15 +362,29 @@
             conflicts.push(field);
           }
         }
+        if (dirty.size && merged.result) {
+          merged.result.stale = true;
+          merged.result.staleReason = '月份输入已更新，请重新计算';
+        }
+        for (const field of conflicts) blocked.set(field, sharedModule.deepClone(merged[field]));
+        runtime.monthConflicts[key] = blocked;
         state.monthsByKey[key] = merged;
         runtime.serverMonthBaselines[key] = sharedModule.deepClone(latest);
+        if (key === monthlyModule.monthKey() && sharedModule.$('#month-label')) monthlyModule.switchMonthData();
         return conflicts;
+      }
+
+      async function requestMonthCreation(key) {
+        const response = await apiModule.api('/api/months/' + encodeURIComponent(key) + '/ensure', {
+          method: 'POST', body: { defaults_revision: state.meta.defaults_revision }, timeout: 15000,
+        });
+        return validateDocument(response.month, key);
       }
 
       async function flushMonth(key, notifyFailure) {
         const dirty = runtime.dirtyMonthFields[key];
         if (!dirty || !dirty.size) return true;
-        runtime.activeMonthWrites.add(key);
+        if (runtime.monthConflicts[key]?.size) return false;
         try {
           let entity = state.monthsByKey[key];
           let baseline = runtime.serverMonthBaselines[key];
@@ -300,30 +401,36 @@
                 return true;
               }
             }
-            const ensured = await apiModule.api(`/api/months/${encodeURIComponent(key)}/ensure`, {
-              method: 'POST', body: { defaults_revision: state.meta.defaults_revision }, timeout: 15000,
-            });
-            baseline = ensured.month;
+            baseline = await service.requestMonthCreation(key);
             const merged = sharedModule.deepClone(baseline);
-            for (const field of dirty) merged[field] = sharedModule.deepClone(entity[field]);
+            for (const field of dirty) {
+              merged[field] = field === 'subscriptions'
+                ? subscriptionsModule.mergeDraft(baseline.subscriptions, entity.subscriptions)
+                : sharedModule.deepClone(entity[field]);
+            }
             state.monthsByKey[key] = merged;
             runtime.serverMonthBaselines[key] = sharedModule.deepClone(baseline);
+            if (!sameValue(entity.subscriptions, merged.subscriptions)
+                && key === monthlyModule.monthKey() && sharedModule.$('#month-label')) {
+              monthlyModule.switchMonthData();
+            }
             entity = merged;
           }
           for (let attempt = 0; attempt < 2; attempt += 1) {
             try {
+              const sent = service.monthData(entity);
               const saved = await apiModule.api(`/api/months/${encodeURIComponent(key)}`, {
                 method: 'PUT',
-                body: { base_revision: baseline.revision, data: service.monthData(entity) },
+                body: { base_revision: baseline.revision, data: sent },
                 timeout: 20000,
               });
-              state.monthsByKey[key] = sharedModule.deepClone(saved);
-              runtime.serverMonthBaselines[key] = sharedModule.deepClone(saved);
-              delete runtime.dirtyMonthFields[key];
+              if (!saved || !Number.isSafeInteger(saved.revision) || saved.revision < baseline.revision) throw new Error('服务器返回了早于本次保存的版本');
+              if (state.monthsByKey[key]) service.acceptSavedMonth(saved, sent, key);
               return true;
             } catch (err) {
               if (err.code !== 'STATE_CONFLICT') throw err;
               const latest = await apiModule.api(`/api/months/${encodeURIComponent(key)}`, { timeout: 15000 });
+              validateDocument(latest, key);
               const conflicts = service.mergeMonthAfterConflict(key, latest);
               baseline = runtime.serverMonthBaselines[key];
               entity = state.monthsByKey[key];
@@ -344,8 +451,6 @@
             feedbackModule.toast('月份数据暂时无法写入服务器；本次修改仍保存在浏览器镜像中。', 'warn');
           }
           return false;
-        } finally {
-          runtime.activeMonthWrites.delete(key);
         }
       }
 
@@ -353,14 +458,27 @@
         const baseline = runtime.globalBaseline || {};
         const local = service.globalData();
         const conflicts = [];
-        for (const field of Array.from(runtime.dirtyGlobalFields)) {
-          if (service.sameValue(latest[field], baseline[field])) continue;
-          if (service.sameValue(local[field], baseline[field]) || service.sameValue(local[field], latest[field])) {
-            state[field] = sharedModule.deepClone(latest[field] || {});
-            runtime.dirtyGlobalFields.delete(field);
-          } else {
-            conflicts.push(field);
+        for (const field of GLOBAL_FIELDS) {
+          const previous = baseline[field] || {};
+          const remote = latest[field] || {};
+          const merged = sharedModule.deepClone(remote);
+          if (runtime.dirtyGlobalFields.has(field)) {
+            for (const key of changedKeys(previous, local[field])) {
+              const value = local[field][key];
+              if (sameValue(value, remote[key])) continue;
+              if (!sameValue(remote[key], previous[key])) {
+                if (field === 'annualResultsByYear') continue;
+                const conflictKey = field + '.' + key;
+                conflicts.push(conflictKey);
+                runtime.globalConflicts.set(conflictKey, { field, id: key,
+                  value: value === undefined ? undefined : sharedModule.deepClone(value) });
+              }
+              if (Object.hasOwn(local[field], key)) merged[key] = sharedModule.deepClone(value);
+              else delete merged[key];
+            }
           }
+          state[field] = merged;
+          if (sameValue(merged, remote)) runtime.dirtyGlobalFields.delete(field);
         }
         runtime.globalBaseline = sharedModule.deepClone(latest);
         state.globalRevision = latest.revision || 0;
@@ -369,26 +487,33 @@
 
       async function flushGlobal(notifyFailure) {
         if (!runtime.dirtyGlobalFields.size) return true;
-        runtime.activeGlobalWrite = true;
+        if (runtime.globalConflicts.size) return false;
         try {
           let baseline = runtime.globalBaseline || { revision: 0 };
           for (let attempt = 0; attempt < 2; attempt += 1) {
             try {
+              const sent = service.globalData();
               const saved = await apiModule.api('/api/global', {
                 method: 'PUT',
-                body: { base_revision: baseline.revision || 0, data: service.globalData() },
+                body: { base_revision: baseline.revision || 0, data: sent },
                 timeout: 20000,
               });
+              validateDocument(saved);
+              if (saved.revision < baseline.revision) throw new Error('服务器返回了早于本次保存的版本');
               state.globalRevision = saved.revision;
-              state.annualBudgetsByYear = sharedModule.deepClone(saved.annualBudgetsByYear || {});
-              state.annualResultsByYear = sharedModule.deepClone(saved.annualResultsByYear || {});
-              state.assetPortfoliosById = sharedModule.deepClone(saved.assetPortfoliosById || {});
+              const current = service.globalData();
+              for (const field of GLOBAL_FIELDS) {
+                if (sameValue(current[field], sent[field])) {
+                  state[field] = sharedModule.deepClone(saved[field] || {});
+                  runtime.dirtyGlobalFields.delete(field);
+                }
+              }
               runtime.globalBaseline = sharedModule.deepClone(saved);
-              runtime.dirtyGlobalFields.clear();
               return true;
             } catch (err) {
               if (err.code !== 'STATE_CONFLICT') throw err;
               const latest = await apiModule.api('/api/global', { timeout: 15000 });
+              validateDocument(latest);
               const conflicts = service.mergeGlobalAfterConflict(latest);
               baseline = latest;
               if (conflicts.length) {
@@ -405,30 +530,33 @@
             feedbackModule.toast('年度或资产数据暂时无法写入服务器；本次修改仍保存在浏览器镜像中。', 'warn');
           }
           return false;
-        } finally {
-          runtime.activeGlobalWrite = false;
         }
       }
 
-      async function flushPersist(_bundle = null, notifyFailure = true, _scope = 'all') {
+      async function flushPersist(notifyFailure = true) {
         if (!runtime.serverStateReady) return false;
-        const monthKeys = Object.keys(runtime.dirtyMonthFields).filter((key) => runtime.dirtyMonthFields[key].size);
-        const monthResults = await Promise.all(monthKeys.map((key) => service.flushMonth(key, notifyFailure)));
-        const globalSaved = await service.flushGlobal(notifyFailure);
-        const saved = monthResults.every(Boolean) && globalSaved;
+        let saved;
+        do {
+          const keys = Object.keys(runtime.dirtyMonthFields).filter((key) => runtime.dirtyMonthFields[key].size);
+          const months = await Promise.all(keys.map((key) => service.flushMonth(key, notifyFailure)));
+          const globalSaved = await service.flushGlobal(notifyFailure);
+          saved = months.every(Boolean) && globalSaved;
+        } while (saved && (Object.values(runtime.dirtyMonthFields).some((fields) => fields.size)
+                           || runtime.dirtyGlobalFields.size));
         if (saved) state.persistFailureNotified = false;
         service.writeLocalCache(service.snapshotBundle());
         return saved;
       }
 
-      function schedulePersist(scope = 'all') {
-        runtime.pendingPersistScope = scope;
+      function enqueueWrite() {
+        const write = runtime.persistChain.then(() => service.flushPersist());
+        runtime.persistChain = write.then(() => undefined, () => undefined);
+        return write;
+      }
+
+      function schedulePersist() {
         clearTimeout(runtime.persistTimer);
-        runtime.persistTimer = setTimeout(() => {
-          runtime.pendingPersistScope = null;
-          const write = runtime.persistChain.then(() => service.flushPersist(null, true, scope));
-          runtime.persistChain = write.then(() => undefined, () => undefined);
-        }, 350);
+        runtime.persistTimer = setTimeout(enqueueWrite, 350);
       }
 
       function persist(mode, scope = 'all') {
@@ -443,24 +571,18 @@
         if (mode === 'unload') return service.finalWriteBundle();
         if (mode === 'now') {
           clearTimeout(runtime.persistTimer);
-          runtime.pendingPersistScope = null;
-          const write = runtime.persistChain.then(() => service.flushPersist(null, true, scope));
-          runtime.persistChain = write.then(() => undefined, () => undefined);
-          return write;
+          return enqueueWrite();
         }
-        service.schedulePersist(scope);
+        service.schedulePersist();
         return null;
       }
 
-      function saveState(markSaved) {
-        const entity = service.ensureLocalMonthDraft();
-        monthlyModule.saveMonthOptions(markSaved);
-        standardsModule.snapshotOverridesIntoState();
-        service.markMonthDirty('itinerary');
-        service.markMonthDirty('options');
-        service.markMonthDirty('standards');
-        const staleChanged = resultsModule.markCurrentResultStale();
-        if (staleChanged || entity.result) service.markMonthDirty('result');
+      function saveState(fields = ['options'], markSaved = false) {
+        service.ensureLocalMonthDraft();
+        if (fields.includes('options')) monthlyModule.saveMonthOptions(markSaved);
+        if (fields.includes('standards')) standardsModule.snapshotOverridesIntoState();
+        for (const field of fields) service.markMonthDirty(field);
+        resultsModule.markCurrentResultStale();
         return service.persist(state.busy ? 'now' : 'debounce');
       }
 
@@ -506,15 +628,17 @@
           timeout: 30000,
         });
         state.monthsByKey = {};
-        state.globalRevision = 0;
+        state.globalRevision = result.globalRevision;
         state.annualBudgetsByYear = {};
         state.annualResultsByYear = {};
         state.assetPortfoliosById = {};
         runtime.serverMonthBaselines = Object.create(null);
-        runtime.globalBaseline = { schemaVersion: 2, revision: 0, selectedMonth: null,
+        runtime.globalBaseline = { schemaVersion: 2, revision: state.globalRevision, selectedMonth: null,
           annualBudgetsByYear: {}, annualResultsByYear: {}, assetPortfoliosById: {} };
         runtime.dirtyMonthFields = Object.create(null);
         runtime.dirtyGlobalFields.clear();
+        runtime.monthConflicts = Object.create(null);
+        runtime.globalConflicts.clear();
         service.writeLocalCache(service.snapshotBundle());
         return result;
       }
@@ -522,7 +646,7 @@
       function finalWriteBundle() {
         const months = [];
         for (const [key, fields] of Object.entries(runtime.dirtyMonthFields)) {
-          if (!fields.size) continue;
+          if (!fields.size || runtime.monthConflicts[key]?.size) continue;
           const baseline = runtime.serverMonthBaselines[key];
           const entity = state.monthsByKey[key];
           // 未完成 ensure 的 revision=0 草稿不能在 unload 时绕过“显式建立月份”。
@@ -530,7 +654,7 @@
           months.push({ month: key, base_revision: baseline.revision, data: service.monthData(entity) });
         }
         const bundle = { schemaVersion: 2, months };
-        if (runtime.dirtyGlobalFields.size && runtime.globalBaseline) {
+        if (runtime.dirtyGlobalFields.size && runtime.globalBaseline && !runtime.globalConflicts.size) {
           bundle.global = {
             base_revision: runtime.globalBaseline.revision || 0,
             data: service.globalData(),
@@ -539,13 +663,61 @@
         return bundle;
       }
 
-      function hasUnsyncedLocalChanges() {
-        try { return localStorage.getItem(UNSYNCED_KEY) === '1'; }
-        catch (_) { return false; }
+      async function recoveryDrafts() {
+        const drafts = [];
+        const locks = navigator.locks;
+        let live = new Set();
+        if (locks?.query) {
+          try { live = new Set((await locks.query()).held.map((lock) => lock.name)); }
+          catch (err) { console.warn('无法读取活动标签页', err); }
+        }
+        try {
+          const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
+          if (localStorage.getItem(UNSYNCED_KEY) === '1') keys.push(STORE_KEY);
+          for (const key of keys) {
+            if (!(key && (key.startsWith(UNSYNCED_KEY + '-') || key === STORE_KEY
+                && localStorage.getItem(UNSYNCED_KEY) === '1'))) continue;
+            if (live.has(key) || drafts.some((entry) => entry.key === key)) continue;
+            const bundle = service.readLocalBundle(key);
+            if (bundle) drafts.push({ key, bundle });
+          }
+        } catch (err) { console.warn('无法读取待恢复草稿', err); }
+        return drafts.sort((a, b) => String(a.bundle.updatedAt).localeCompare(String(b.bundle.updatedAt)));
       }
 
-      function clearUnsyncedLocalChanges() {
-        try { localStorage.removeItem(UNSYNCED_KEY); } catch (_) { /* 浏览器禁用存储 */ }
+      function recoveryDescription(bundle) {
+        const sections = Object.keys(bundle.dirty?.months || {});
+        const labels = { annualBudgetsByYear: '年度金额', annualResultsByYear: '年度结果', assetPortfoliosById: '资产组合' };
+        for (const field of bundle.dirty?.global || []) {
+          if (!GLOBAL_FIELDS.includes(field)) continue;
+          const base = bundle.dirty.globalBase?.[field];
+          if (!base) { sections.push(labels[field] + '（旧草稿，将覆盖整组）'); continue; }
+          for (const [id, original] of Object.entries(base)) {
+            const current = state[field]?.[id] ?? null;
+            const diverged = !sameValue(current, original) && !sameValue(current, bundle.global[field]?.[id] ?? null);
+            sections.push(labels[field] + ' ' + id + (diverged ? '（服务器也已修改）' : ''));
+          }
+        }
+        return sections.join('、');
+      }
+
+      async function retireRecoveryDraft(draft) {
+        const { key, bundle } = draft;
+        runtime.pendingRetirements.set(key, draft);
+        try {
+          if (sameValue(service.readLocalBundle(key), bundle)) {
+            if (key !== STORE_KEY
+                && !(await lifecycleModule.acknowledgeRecoveredDraft(key.slice(UNSYNCED_KEY.length + 1)))) return;
+            if (sameValue(service.readLocalBundle(key), bundle)) {
+              localStorage.removeItem(key === STORE_KEY ? UNSYNCED_KEY : key);
+            }
+          }
+          runtime.pendingRetirements.delete(key);
+        } catch (err) { console.warn('本机草稿清理将在下次心跳重试', err); }
+      }
+
+      async function retryRecoveredDrafts() {
+        for (const draft of [...runtime.pendingRetirements.values()]) await retireRecoveryDraft(draft);
       }
 
       Object.assign(service, {
@@ -557,13 +729,11 @@
         GLOBAL_FIELDS,
         sameValue,
         compactResult,
-        compactResultsMap,
         cleanAnnualBudgetsMap,
         compactAnnualResultsMap,
         monthData,
         defaultStandardsSnapshot,
         ensureLocalMonthDraft,
-        currentMonthEntity,
         markMonthDirty,
         markGlobalDirty,
         globalData,
@@ -575,6 +745,7 @@
         applyLocalRecovery,
         applyOfflineBundle,
         mergeMonthAfterConflict,
+        requestMonthCreation,
         flushMonth,
         mergeGlobalAfterConflict,
         flushGlobal,
@@ -586,8 +757,10 @@
         deleteMonth,
         clearAll,
         finalWriteBundle,
-        hasUnsyncedLocalChanges,
-        clearUnsyncedLocalChanges,
+        recoveryDrafts,
+        recoveryDescription,
+        retireRecoveryDraft,
+        retryRecoveredDrafts,
       });
 
       return service;

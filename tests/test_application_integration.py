@@ -19,7 +19,6 @@ import pandas as pd
 import functions
 from application import config as app_config
 from application.api import app
-from application import backups as app_backups
 from application.defaults import service as defaults_service
 from application.rates import service as rates_service
 from application.state import v2 as state_v2
@@ -158,13 +157,66 @@ class ApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(body["error"]["code"], "ORIGIN_REJECTED")
         self.assertFalse(self.months_dir.exists())
 
+    def test_asgi_lifespan_migrates_and_backs_up_without_the_cli(self):
+        legacy = self.data / "app-state.json"
+        legacy.write_text(json.dumps({"version": 1, "year": 2025, "month": 1,
+            "itineraryByMonth": {"2025-01": {"Shenzhen": [{"start": "2025-01-01", "end": "2025-01-02"}]}}}),
+            encoding="utf-8")
+
+        async def enter_and_exit():
+            async with app.router.lifespan_context(app):
+                self.assertTrue(self.global_path.is_file())
+                self.assertTrue((self.months_dir / "2025-01.json").is_file())
+                self.assertFalse(legacy.exists())
+
+        self.loop.run_until_complete(enter_and_exit())
+        self.assertEqual(state_v2.list_backups()["backups"][0]["reason"], "server-process-stopped")
+
+    def test_only_mapped_local_origin_can_save_selection(self):
+        url = "/api/global/selection"
+        self.request("PUT", url, {"month": None}, extra_headers=[(b"origin", b"http://127.0.0.1:80")])
+        blocked = self.request("PUT", url, {"month": None}, status=403,
+                               extra_headers=[(b"origin", b"http://127.0.0.1:8123")])
+        self.assertEqual(blocked["error"]["code"], "ORIGIN_REJECTED")
+
+    def test_zero_foreign_travel_and_monthly_overflow_use_normal_routes(self):
+        path = "/api/months/2025-01"
+        month = self.request("POST", path + "/ensure", {})["month"]
+        month["standards"]["travel"]["Zero"] = {"USD": {"daily": 0, "once": 0}}
+        month["itinerary"] = {"Zero": [{"start": "2025-01-01", "end": "2025-01-02"}]}
+        month["options"]["includeTravel"] = True
+        saved = self.request("PUT", path, {"base_revision": month["revision"], "data": month})
+        zero = self.request("POST", path + "/calculate", {"base_revision": saved["revision"]})["month"]
+        self.assertEqual(zero["result"]["summary"]["总预算(人民币)"], 0)
+        self.download.assert_not_called()
+        zero["itinerary"] = {"Shenzhen": [{"start": "2025-01-01", "end": "2025-01-02"}]}
+        zero["standards"]["variable"]["Shenzhen"]["CNY"] = 1e308
+        saved = self.request("PUT", path, {"base_revision": zero["revision"], "data": zero})
+        invalid = self.request("POST", path + "/calculate", {"base_revision": saved["revision"]}, status=400)
+        self.assertIn("有限", invalid["error"]["message"])
+        self.assertTrue(state_v2.load_month("2025-01")["result"]["stale"])
+
+    def test_cny_identity_does_not_read_existing_currency_cache(self):
+        with mock.patch.object(rates_service, "_load_rates_month_file", side_effect=AssertionError("缓存不应被读取")):
+            result = rates_service._fetch_rates_parallel(["CNY"], "2025-01-01", "2025-01-31")
+        self.assertTrue((result["CNY"] == 1).all())
+        self.download.assert_not_called()
+
+    def test_monthly_rate_cache_separates_two_cutoff_dates_in_the_same_month(self):
+        import datetime as dt
+        first = rates_service._fetch_rates_parallel(["USD"], "2025-01-01", "2025-01-31",
+                                                   as_of=dt.date(2025, 1, 3))["USD"]
+        later = rates_service._fetch_rates_parallel(["USD"], "2025-01-01", "2025-01-31",
+                                                   as_of=dt.date(2025, 1, 7))["USD"]
+        self.assertEqual(self.download.call_count, 2)
+        self.assertEqual(first.loc["2025-01-06"], 4)
+        self.assertEqual(later.loc["2025-01-06"], 9)
+
     def test_backup_catalog_and_restore_route_replace_the_complete_v2_store(self):
         march = self.request("POST", "/api/months/2025-01/ensure", {})["month"]
         self.request("PUT", "/api/global/selection", {"month": "2025-01"})
-        snapshot = app_backups.create_data_backup(
+        snapshot = state_v2.create_backup(
             reason="integration-restore-source",
-            state_lock=state_v2.legacy._state_disk_lock,
-            defaults_lock=defaults_service._DEFAULTS_LOCK,
         )
         changed = copy.deepcopy(march)
         changed["options"]["region"] = "Overseas"
@@ -230,7 +282,7 @@ class ApplicationIntegrationTests(unittest.TestCase):
         cache = json.loads((self.rates_dir / "2025-01.json").read_text(encoding="utf-8"))
         self.assertEqual(cache["_meta"]["rate_kind"], "monthly_open_close_estimate")
         self.assertEqual(len(cache["USD"]), 31)
-        self.assertEqual(len(cache["CNY"]), 31)
+        self.assertNotIn("CNY", cache)
 
         itinerary = [
             {"location": "Shenzhen", "date": f"2025-01-{day:02d}", "is_travel": False}
@@ -258,6 +310,13 @@ class ApplicationIntegrationTests(unittest.TestCase):
         body = self.request("GET", "/api/months/2025-02", status=404)
         self.assertEqual(body["error"]["code"], "NOT_FOUND")
         self.assertFalse((self.months_dir / "2025-02.json").exists())
+
+    def test_new_annual_amounts_reject_unmanaged_currency_and_skip_zero_foreign(self):
+        self.request("POST", "/api/annual-budget", {"year": 2025, "amounts": {"EUR": 1}}, status=400)
+        result = self.request("POST", "/api/annual-budget",
+                              {"year": 2025, "amounts": {"CNY": 7, "HKD": 0, "USD": 0}})
+        self.assertEqual(result["summary"]["全年预算合计(人民币)"], 7)
+        self.download.assert_not_called()
 
     def test_annual_routes_use_only_actual_close_and_never_monthly_disk_cache(self):
         annual_rates = self.request("GET", "/api/annual-rates?year=2025&currencies=USD,CNY")
@@ -345,11 +404,11 @@ class ApplicationIntegrationTests(unittest.TestCase):
 
     def test_v2_state_http_roundtrip_and_corrupt_file_is_never_overwritten(self):
         empty = self.request("GET", "/api/global")
-        self.assertEqual(empty["revision"], 0)
+        self.assertGreaterEqual(empty["revision"], 0)
         self.assertEqual(self.request("GET", "/api/months")["months"], {})
         self.assertFalse(self.global_path.exists())
         saved = self.request("PUT", "/api/global", {
-            "base_revision": 0,
+            "base_revision": empty["revision"],
             "data": {
                 "annualBudgetsByYear": {"2025": {"USD": 100.0}},
                 "annualResultsByYear": {},

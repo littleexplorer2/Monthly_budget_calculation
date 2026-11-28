@@ -10,14 +10,17 @@ from unittest import mock
 
 
 def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    process = subprocess.run(
         ["git", *args],
         cwd=str(cwd),
         capture_output=True,
-        check=True,
+        check=False,
         text=True,
-        encoding="utf-8",
+        encoding="utf-8", errors="replace",
     )
+    if process.returncode:
+        raise AssertionError(f"git {args[0]}: {process.stderr.strip()}")
+    return process
 
 
 class RepositoryUploadTests(unittest.TestCase):
@@ -77,8 +80,15 @@ class RepositoryUploadTests(unittest.TestCase):
             run_git(root, "commit", "-m", "initial")
             run_git(root, "remote", "add", "origin", str(remote))
 
-            legacy_state_file.unlink()
+            run_git(root, "push", "origin", "main")
+            legacy_state_file.write_text('{"private":"legacy"}', encoding="utf-8")
             months_dir.mkdir()
+            unrelated = months_dir / "personal-notes.txt"
+            unrelated.write_text("private fixture", encoding="utf-8")
+            unchanged = repository_service._upload_data_to_remote(project, user_confirmed=True)
+            self.assertFalse(unchanged["committed"])
+            self.assertNotIn("private", run_git(root, "show", "HEAD:每月预算/data/app-state.json").stdout)
+            legacy_state_file.unlink()
             global_file.write_text(json.dumps({"schemaVersion": 2, "revision": 1}), encoding="utf-8")
             (months_dir / "2026-10.json").write_text(
                 json.dumps({"schemaVersion": 2, "month": "2026-10", "revision": 1}),
@@ -107,6 +117,7 @@ class RepositoryUploadTests(unittest.TestCase):
                 "schemaVersion": 2, "month": "2026-10", "revision": 1,
             })
             tree = run_git(root, "--git-dir", str(remote), "ls-tree", "-r", "--name-only", "main").stdout
+            self.assertNotIn("personal-notes.txt", tree)
             self.assertNotIn("每月预算/data/app-state.json", tree)
             remote_defaults = run_git(root, "--git-dir", str(remote), "show", "main:每月预算/data/defaults.json")
             self.assertEqual(json.loads(remote_defaults.stdout), {"fixed": {"Mainland": {"CNY": 2}}})
@@ -114,6 +125,20 @@ class RepositoryUploadTests(unittest.TestCase):
             self.assertEqual(json.loads(remote_rates.stdout), {"USD": {"2026-10-01": 7.0}})
             status = run_git(root, "-c", "core.quotePath=false", "status", "--short").stdout
             self.assertIn("每月预算/data/rates/2026-10.json", status)
+            checked_id = run_git(root, "rev-parse", "HEAD").stdout.strip()
+            original_run = repository_service._run_git
+
+            def make_concurrent_commit(args, cwd, **kwargs):
+                if args[0] == "push":
+                    run_git(root, "commit", "-m", "concurrent unrelated changes")
+                return original_run(args, cwd, **kwargs)
+
+            with mock.patch.object(repository_service, "_run_git", side_effect=make_concurrent_commit):
+                repository_service._upload_data_to_remote(project, user_confirmed=True)
+            self.assertEqual(run_git(root, "--git-dir", str(remote), "rev-parse", "main").stdout.strip(), checked_id)
+            with self.assertRaisesRegex(repository_service.app_contracts.RepositoryUploadError, "非预算数据"):
+                repository_service._upload_data_to_remote(project, user_confirmed=True)
+            self.assertEqual(run_git(root, "--git-dir", str(remote), "show", "main:other.txt").stdout, "original")
 
 
 if __name__ == "__main__":

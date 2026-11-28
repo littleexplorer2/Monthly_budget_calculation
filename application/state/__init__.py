@@ -5,6 +5,7 @@ from .service import (
 )
 from .v2 import (
     SCHEMA_VERSION,
+    create_backup,
     api_clear_all as clear_all,
     api_delete_month as delete_month,
     api_ensure_month as ensure_month,
@@ -25,7 +26,7 @@ from .v2 import (
 )
 
 __all__ = [
-    "SCHEMA_VERSION", "state_disk_lock", "scan_months", "load_global", "load_month",
+    "SCHEMA_VERSION", "create_backup", "state_disk_lock", "scan_months", "load_global", "load_month",
     "migrate_v1_to_v2", "save_final_bundle", "save_month_result",
     "get_months", "get_month", "ensure_month", "put_month", "delete_month",
     "get_global", "put_global", "put_selection", "clear_all", "list_backups",

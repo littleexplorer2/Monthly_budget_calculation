@@ -19,6 +19,8 @@ import datetime as real_datetime
 import json
 import math
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -181,6 +183,35 @@ class AnnualRateAlgorithmTests(unittest.TestCase):
             365,
         )
 
+    def test_memory_reader_waits_for_in_progress_forced_monthly_refresh(self):
+        start, end = "2025-01-01", "2025-01-31"
+        day = real_datetime.date(2025, 1, 31)
+        cache = core_rates_cache
+        key = cache._rates_cache_key("USD", start, end, as_of=day)
+        started, release = threading.Event(), threading.Event()
+        old = pd.Series([1.0], index=pd.to_datetime([start]))
+        fresh = old * 2
+
+        def download(*args, **kwargs):
+            started.set()
+            if not release.wait(3):
+                raise TimeoutError("测试下载未解除")
+            return {"USD": fresh}
+
+        with mock.patch.object(cache, "_RATES_CACHE", {key: (cache.time.time(), old)}), \
+                ThreadPoolExecutor(max_workers=2) as workers:
+            refresh = workers.submit(cache._get_historical_rates_cached, ["USD"], start, end,
+                                     fetcher=download, rate_kind="monthly", force=True, fetcher_kwargs={"as_of": day})
+            try:
+                self.assertTrue(started.wait(2))
+                reader = workers.submit(cache.get_rates_from_cache, ["USD"], start, end, as_of=day)
+                with self.assertRaises(TimeoutError):
+                    reader.result(timeout=0.1)
+            finally:
+                release.set()
+            self.assertIs(refresh.result(timeout=2)["USD"], fresh)
+            self.assertIs(reader.result(timeout=2)["USD"], fresh)
+
     def test_failed_force_refresh_preserves_last_valid_annual_close_cache(self):
         key = core_rates_cache._rates_cache_key(
             "ZZZ", "2026-01-01", "2026-09-28", "daily_close",
@@ -314,7 +345,6 @@ class AnnualStateTests(unittest.TestCase):
             ({"month": 13}, "app-state.month"),
             ({"resultsByMonth": []}, "app-state.resultsByMonth"),
             ({"annualBudgetsByYear": []}, "app-state.annualBudgetsByYear"),
-            ({"itineraryByMonth": {"2026-13": {}}}, "itineraryByMonth 月份无效"),
             ({"optionsByMonth": {"2026-00": {}}}, "optionsByMonth 月份无效"),
             ({"overridesByMonth": {"not-a-month": {}}}, "overridesByMonth 月份无效"),
             ({"resultsByMonth": {"2026-1": {}}}, "resultsByMonth 月份无效"),

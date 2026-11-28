@@ -49,6 +49,7 @@
             if (!runtime.tabUnregistered) service.registerTab();
             return;
           }
+          await persistenceModule.retryRecoveredDrafts();
         } catch (_) { /* 短暂失败由下一次心跳或服务端租约处理 */ }
         service.scheduleTabHeartbeat();
       }
@@ -59,15 +60,23 @@
         service.scheduleTabHeartbeat();
       }
 
+      async function acknowledgeRecoveredDraft(owner) {
+        const status = await apiModule.api('/api/tabs/heartbeat', {
+          method: 'POST', body: { tab_id: TAB_ID, recovered_tab_id: owner }, timeout: 8000,
+        });
+        return status?.registered === true && status.recovered_tab_id === owner;
+      }
+
       function unregisterTab() {
         if (runtime.tabUnregistered) return;
         runtime.tabUnregistered = true;
+        runtime.releaseDraftLock?.();
         clearTimeout(runtime.tabHeartbeatTimer);
         runtime.tabHeartbeatTimer = null;
         clearTimeout(persistenceModule.runtime.persistTimer);
-        persistenceModule.runtime.pendingPersistScope = null;
-        const localBundle = persistenceModule.snapshotBundle();
-        persistenceModule.writeLocalCache(localBundle);
+        if (persistenceModule.runtime.localMirrorReady || persistenceModule.runtime.serverStateReady) {
+          persistenceModule.writeLocalCache(persistenceModule.snapshotBundle());
+        }
         const unregisterPayload = { tab_id: TAB_ID };
         if (persistenceModule.runtime.serverStateReady) {
           const finalWrite = persistenceModule.finalWriteBundle();
@@ -75,7 +84,14 @@
           const dirtyMonthCount = Object.values(persistenceModule.runtime.dirtyMonthFields)
             .filter((fields) => fields && fields.size).length;
           // revision=0 草稿必须先走 ensure；keepalive 不能替它绕过显式建月。
-          if (dirtyMonthCount > finalWrite.months.length) unregisterPayload.state_omitted = true;
+          if (dirtyMonthCount > finalWrite.months.length
+              || (persistenceModule.runtime.dirtyGlobalFields.size && !finalWrite.global)) {
+            unregisterPayload.state_omitted = true;
+          }
+        }
+        if (!persistenceModule.runtime.serverStateReady && (persistenceModule.runtime.dirtyGlobalFields.size
+            || Object.values(persistenceModule.runtime.dirtyMonthFields).some((fields) => fields.size))) {
+          unregisterPayload.state_omitted = true;
         }
         let payload = JSON.stringify(unregisterPayload);
         if (new Blob([payload]).size > KEEPALIVE_PAYLOAD_LIMIT_BYTES) {
@@ -103,6 +119,13 @@
       }
 
       function start() {
+        // 浏览器随页面释放此锁，别的标签页只提示恢复已经离开的编辑者留下的草稿。
+        if (navigator.locks?.request) {
+          navigator.locks.request(persistenceModule.UNSYNCED_KEY + '-' + TAB_ID, () => new Promise((release) => {
+            runtime.releaseDraftLock = release;
+            if (runtime.tabUnregistered) release();
+          })).catch((err) => console.warn('无法登记本机草稿', err));
+        }
         // pagehide 同时覆盖普通导航、刷新和关闭；进入 bfcache 时页面仍然存活，
         // 不能注销最后一个标签页并触发后端退出。
         window.addEventListener('pagehide', (ev) => {
@@ -132,6 +155,7 @@
         heartbeatTab,
         registerTab,
         unregisterTab,
+        acknowledgeRecoveredDraft,
         start,
       });
 

@@ -29,13 +29,6 @@
         };
       }
 
-      /** 读取 overrides 的月份映射表 { 'YYYY-MM': {variable,fixed,travel} } */
-      function loadOverridesMap() {
-        return Object.fromEntries(Object.entries(state.monthsByKey || {})
-          .filter(([, entity]) => entity && entity.standards)
-          .map(([key, entity]) => [key, entity.standards]));
-      }
-
       function snapshotOverridesIntoState() {
         if (!state.meta || !state.year || !state.month || !state.standards) return;
         const key = monthlyModule.monthKey();
@@ -43,11 +36,6 @@
         if (!entity) return;
         entity.standards = service.currentStandardsSnapshot();
         state.monthStandardsSnapshot = true;
-      }
-
-      /** 把当月完整标准快照写入统一状态；实际落盘只由 saveState/persist 负责。 */
-      function saveOverrides() {
-        service.snapshotOverridesIntoState();
       }
 
       /** 读取当前月份的预算标准修改并合并到默认标准 */
@@ -60,6 +48,12 @@
             state.monthLocationNames = sharedModule.deepClone(monthOv._location_names || {});
             state.monthCurrencyNames = sharedModule.deepClone(monthOv._currency_names || {});
             state.monthStandardsSnapshot = true;
+            state.standards.variable = sharedModule.deepClone(monthOv.variable);
+            state.standards.travel = sharedModule.deepClone(monthOv.travel || {});
+            state.customLocations = sharedModule.deepClone(monthOv.custom_locations || []);
+            state.customCurrencies = sharedModule.deepClone(monthOv.custom_currencies || {});
+            service.ensureExtraStandards();
+            return true;
           }
           service.applyStandards(monthOv);
           return true;
@@ -148,9 +142,7 @@
       Object.assign(service, {
         resetStandardsToDefault,
         currentStandardsSnapshot,
-        loadOverridesMap,
         snapshotOverridesIntoState,
-        saveOverrides,
         loadOverrides,
         applyCustoms,
         applyStandards,

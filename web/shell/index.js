@@ -43,7 +43,7 @@
           const btn = ev.target.closest('.seg-btn[data-region]');
           if (!btn || btn.dataset.region === state.region) return;
           state.region = btn.dataset.region;
-          persistenceModule.saveState(true);
+          persistenceModule.saveState(['options'], true);
           // 分段高亮即时更新
           sharedModule.$$('#region-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.region === state.region));
           subscriptionsModule.render();
@@ -197,7 +197,7 @@
         // 旅居开关与选择
         sharedModule.$('#chk-include-travel').addEventListener('change', (ev) => {
           state.includeTravel = !!ev.target.checked;
-          persistenceModule.saveState(true);
+          persistenceModule.saveState(['options'], true);
           monthlyModule.updateTravelUiVisibility();
           travelModule.renderTravelPicker();
           calendarModule.renderLocChips();
@@ -287,7 +287,7 @@
             delete itin[loc];
             feedbackModule.toast(`已清空 ${locationsModule.locName(loc)} 的行程`, 'info');
           }
-          persistenceModule.saveState();
+          persistenceModule.saveState(['itinerary']);
           calendarModule.renderCalendar();
           itineraryModule.renderItinerary();
         });
@@ -300,7 +300,7 @@
           if (!window.confirm(`确定清空 ${state.year}年${state.month}月 的全部 ${count} 条时间段吗？`)) return;
           const entity = persistenceModule.ensureLocalMonthDraft(monthlyModule.monthKey());
           entity.itinerary = {};
-          persistenceModule.saveState();
+          persistenceModule.saveState(['itinerary']);
           calendarModule.renderCalendar();
           itineraryModule.renderItinerary();
           feedbackModule.toast('已清空本月行程', 'success');
@@ -317,8 +317,9 @@
           state.annualRatesData = null;
           state.annualRatesYear = null;
           annualModule.renderAnnualBudget();
+          const year = state.annualYear;
           await annualModule.loadAnnualRates();
-          await annualModule.calculateAnnualBudget({ automatic: true });
+          if (state.annualYear === year) await annualModule.calculateAnnualBudget({ automatic: true });
         });
         sharedModule.$('#btn-calculate-annual').addEventListener('click', annualModule.calculateAnnualBudget);
         sharedModule.$('#annual-budget-rows').addEventListener('input', (ev) => {
@@ -378,8 +379,6 @@
 
         // 数据管理弹窗
         sharedModule.$('#btn-data-manager').addEventListener('click', dataModule.openDataManager);
-        const dataTop = sharedModule.$('#btn-data-manager-top');
-        if (dataTop) dataTop.addEventListener('click', dataModule.openDataManager);
         sharedModule.$('#btn-data-close').addEventListener('click', dataModule.closeDataManager);
         sharedModule.$('#btn-data-close2').addEventListener('click', dataModule.closeDataManager);
         sharedModule.$('#data-modal').addEventListener('click', (ev) => {
@@ -439,7 +438,6 @@
           console.warn('读取服务器 v2 实体失败，回退到本机缓存', err);
           feedbackModule.toast(`读取项目状态失败：${err.message}。已回退到浏览器缓存；服务器恢复前无法安全保存。`, 'error');
         }
-        let recoverLocalChanges = false;
         let selectedMonth = null;
         if (monthBundle && globalDocument) {
           selectedMonth = persistenceModule.applyServerData(monthBundle, globalDocument);
@@ -450,15 +448,16 @@
               'error',
             );
           }
-          if (persistenceModule.hasUnsyncedLocalChanges() && window.confirm(
-            '检测到上次服务器不可用期间保存在本浏览器的修改。是否以本机版本恢复并重新同步？\n'
-            + '选择“取消”将使用服务器版本。',
-          )) {
-            recoverLocalChanges = persistenceModule.applyLocalRecovery(persistenceModule.readLocalBundle());
-          } else {
-            persistenceModule.clearUnsyncedLocalChanges();
-            persistenceModule.writeLocalCache(persistenceModule.snapshotBundle());
+          for (const draft of await persistenceModule.recoveryDrafts()) {
+            const scope = persistenceModule.recoveryDescription(draft.bundle);
+            const time = draft.bundle.updatedAt ? new Date(draft.bundle.updatedAt).toLocaleString() : '';
+            if (!window.confirm('检测到尚未同步的草稿 ' + time + '\n' + scope
+                + '\n是否将这些修改恢复到服务器？取消会保留草稿并使用服务器版本。')) continue;
+            if (persistenceModule.applyLocalRecovery(draft.bundle)
+                && !(await persistenceModule.persist('now'))) break;
+            await persistenceModule.retireRecoveryDraft(draft);
           }
+          persistenceModule.writeLocalCache(persistenceModule.snapshotBundle());
         } else {
           persistenceModule.runtime.serverStateReady = false;
           selectedMonth = persistenceModule.applyOfflineBundle(persistenceModule.readLocalBundle());
@@ -487,15 +486,9 @@
         service.renderAll();
         if (state.calcResult) resultsModule.renderResult();
         else resultsModule.clearResult();
-        if (recoverLocalChanges) {
-          const recovered = await persistenceModule.persist('now');
-          feedbackModule.toast(
-            recovered ? '已恢复并同步本浏览器的未上传修改' : '已恢复本机修改，但同步服务器失败，请稍后再次保存',
-            recovered ? 'success' : 'warn',
-          );
-        }
         // 默认选中第一个地点，方便直接开始添加行程
-        if (state.meta.locations.length) calendarModule.selectLocation(state.meta.locations[0].key);
+        const firstLocation = locationsModule.allLocations()[0];
+        if (firstLocation) calendarModule.selectLocation(firstLocation.key);
 
         // 提示：恢复本地保存的行程 / 标准修改 / 结果，方便快速回到这个月的数据
         const itin = itineraryModule.currentItinerary();

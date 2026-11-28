@@ -9,3 +9,5 @@ MONTHS_DIR = DATA_DIR / "months"
 LEGACY_DATA_DIR = DATA_DIR / "legacy"
 WEB_DIR = BASE_DIR / "web"
 BACKUP_DIR = BASE_DIR / "backups"
+
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")

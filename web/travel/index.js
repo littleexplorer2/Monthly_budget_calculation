@@ -29,13 +29,6 @@
         return state.travelSelected.has(loc);
       }
 
-      /** 本次计算实际包含的旅居地点：null=全部；数组=仅这些 */
-      function selectedTravelList() {
-        if (!state.includeTravel) return [];
-        if (state.travelSelected === null) return null;
-        return service.travelLocations().filter((k) => state.travelSelected.has(k));
-      }
-
       function renderTravelPicker() {
         const wrap = sharedModule.$('#travel-picker-wrap');
         const btn = sharedModule.$('#travel-picker-btn');
@@ -74,7 +67,7 @@
         }
         if (on) state.travelSelected.add(key);
         else state.travelSelected.delete(key);
-        persistenceModule.saveState(true);
+        persistenceModule.saveState(['options'], true);
         service.renderTravelPicker();
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
@@ -82,7 +75,7 @@
 
       function selectAllTravel(on) {
         state.travelSelected = on ? null : new Set();
-        persistenceModule.saveState(true);
+        persistenceModule.saveState(['options'], true);
         service.renderTravelPicker();
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
@@ -96,7 +89,6 @@
       Object.assign(service, {
         travelLocations,
         isTravelLocationSelected,
-        selectedTravelList,
         renderTravelPicker,
         toggleTravelLocation,
         selectAllTravel,

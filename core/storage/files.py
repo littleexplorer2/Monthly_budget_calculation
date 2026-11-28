@@ -37,16 +37,16 @@ def atomic_write_text(path: Path, text: str) -> None:
         flags |= os.O_BINARY
     fd = os.open(str(tmp), flags, 0o644)
     try:
-        remaining = memoryview(payload)
-        while remaining:
-            written = os.write(fd, remaining)
-            if written <= 0:
-                raise OSError("临时文件写入未取得进展")
-            remaining = remaining[written:]
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    try:
+        try:
+            remaining = memoryview(payload)
+            while remaining:
+                written = os.write(fd, remaining)
+                if written <= 0:
+                    raise OSError("临时文件写入未取得进展")
+                remaining = remaining[written:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(str(tmp), str(path))
         _fsync_directory(path.parent)
     except Exception:

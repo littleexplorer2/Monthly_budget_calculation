@@ -6,9 +6,7 @@ import copy
 import os
 import threading
 import time
-from application import backups as app_backups
 from application import contracts as app_contracts
-from application import defaults as app_defaults
 from application import repository as app_repository
 from application import state as app_state
 import logging
@@ -41,6 +39,8 @@ _tabs_lock = threading.Lock()
 
 
 _open_tabs: dict[str, float] = {}
+_unsaved_closures: set[str] = set()
+_recovered_closures: set[str] = set()
 
 
 
@@ -73,7 +73,7 @@ def _cancel_final_state_retry_locked() -> None:
 
 
 
-def _retry_final_state(bundle: dict, timer: threading.Timer | None = None) -> None:
+def _retry_final_state(bundle: dict, timer: threading.Timer | None = None, *, tab_id: str | None = None) -> None:
     """最后一个标签页关闭后，重试一次可能仍在途的最终写入。"""
     global _final_state_retry_timer
     with _tabs_lock:
@@ -95,12 +95,14 @@ def _retry_final_state(bundle: dict, timer: threading.Timer | None = None) -> No
                 ", ".join(saved["conflicts"]),
             )
             return
-        logger.info("关闭页面最终状态重试已完成，准备停止服务。")
-        _arm_shutdown_timer()
+        _unsaved_closures.discard(tab_id)
+        if not _unsaved_closures:
+            logger.info("关闭页面最终状态重试已完成，准备停止服务。")
+            _arm_shutdown_timer()
 
 
 
-def _schedule_final_state_retry_locked(bundle: dict) -> None:
+def _schedule_final_state_retry_locked(bundle: dict, tab_id: str) -> None:
     """安排一次短延迟重试；调用方必须持有 _tabs_lock。"""
     global _final_state_retry_timer
     _cancel_final_state_retry_locked()
@@ -108,7 +110,7 @@ def _schedule_final_state_retry_locked(bundle: dict) -> None:
     timer: threading.Timer
     timer = threading.Timer(
         _FINAL_STATE_RETRY_SECONDS,
-        lambda: _retry_final_state(frozen_bundle, timer),
+        lambda: _retry_final_state(frozen_bundle, timer, tab_id=tab_id),
     )
     timer.daemon = True
     _final_state_retry_timer = timer
@@ -123,42 +125,43 @@ def _arm_shutdown_timer() -> None:
     delay = max(_SHUTDOWN_FLUSH_SECONDS, float(SHUTDOWN_GRACE_SECONDS or 0.0))
 
     def _do_shutdown() -> None:
-        _finish_shutdown()
+        _finish_shutdown(timer)
 
-    _shutdown_timer = threading.Timer(delay, _do_shutdown)
+    timer = threading.Timer(delay, _do_shutdown)
+    _shutdown_timer = timer
     _shutdown_timer.daemon = True
     _shutdown_timer.start()
 
 
-def _finish_shutdown() -> bool:
-    """等待最终写入、生成退出备份，再结束进程；备份失败时保留服务。"""
-    logger.info("所有浏览器页面均已关闭，正在完成保存与退出备份。")
-    # 等正在写入月份/全局实体完成，避免 Windows 上 replace 被中途杀掉。
-    acquired = app_state.state_disk_lock.acquire(timeout=2.0)
-    if acquired:
-        app_state.state_disk_lock.release()
-    # 用户可能在上传完成前关闭页面；不要在 Git commit/push 中途复制或杀掉进程。
-    upload_acquired = app_repository.repository_upload_lock.acquire(
-        timeout=app_repository.GIT_PUSH_TIMEOUT + 5,
-    )
-    if upload_acquired:
-        app_repository.repository_upload_lock.release()
+def _finish_shutdown(timer: threading.Timer | None = None) -> bool:
+    """备份期间允许新标签页注册，仅当前退出请求可结束空闲进程。"""
+    def still_idle():
+        return (not _open_tabs and not _unsaved_closures and AUTO_SHUTDOWN_ENABLED
+                and (timer is None or _shutdown_timer is timer))
+
+    with _tabs_lock:
+        if not still_idle():
+            return False
+    upload_lock = app_repository.repository_upload_lock
+    if not upload_lock.acquire(timeout=app_repository.GIT_PUSH_TIMEOUT + 5):
+        logger.warning("数据上传仍在进行，服务继续运行")
+        with _tabs_lock:
+            if still_idle():
+                _arm_shutdown_timer()
+        return False
     try:
-        backup_path = app_backups.create_data_backup(
-            reason="last-browser-tab-closed",
-            state_lock=app_state.state_disk_lock,
-            defaults_lock=app_defaults.defaults_disk_lock,
-        )
+        backup = app_state.create_backup(reason="last-browser-tab-closed")
+        with _tabs_lock:
+            if not still_idle():
+                return False
+            logger.info("退出备份已完成：%s", backup or "无预算状态，保留已有恢复点")
+            os._exit(0)
+        return True
     except Exception:
         logger.exception("退出备份失败；为避免无备份退出，服务将继续运行")
         return False
-    if backup_path is None:
-        logger.info("当前没有完整 v2 状态；保留已有最新恢复点并退出")
-    else:
-        logger.info("最新退出备份已创建并执行单份保留：%s", backup_path)
-    os._exit(0)
-    return True
-
+    finally:
+        upload_lock.release()
 
 
 def _cancel_tab_expiry_timer_locked() -> None:
@@ -196,7 +199,7 @@ def _expire_stale_tabs(now: float | None = None) -> None:
             _schedule_tab_expiry_check_locked()
             return
         _cancel_tab_expiry_timer_locked()
-        if expired and AUTO_SHUTDOWN_ENABLED:
+        if expired and AUTO_SHUTDOWN_ENABLED and not _unsaved_closures:
             logger.info("已清理 %d 个失联浏览器标签页，准备停止服务。", len(expired))
             _arm_shutdown_timer()
 
@@ -206,6 +209,7 @@ def api_tabs_register(body: app_contracts.TabRegisterIn):
     """页面加载时注册；任意注册都会取消待执行的自动退出。"""
     with _tabs_lock:
         _open_tabs[body.tab_id] = time.monotonic()
+        _recovered_closures.discard(body.tab_id)
         _cancel_shutdown_timer()
         _cancel_final_state_retry_locked()
         _schedule_tab_expiry_check_locked()
@@ -218,13 +222,21 @@ def api_tabs_heartbeat(body: app_contracts.TabRegisterIn):
     """只刷新已注册标签页；迟到的关闭前心跳不得把标签页复活。"""
     with _tabs_lock:
         registered = body.tab_id in _open_tabs
+        recovered = None
         if registered:
+            if body.recovered_tab_id and body.recovered_tab_id not in _open_tabs:
+                recovered = body.recovered_tab_id
+                _unsaved_closures.discard(recovered)
+                _recovered_closures.add(recovered)
             _open_tabs[body.tab_id] = time.monotonic()
             _cancel_shutdown_timer()
             _cancel_final_state_retry_locked()
             _schedule_tab_expiry_check_locked()
         count = len(_open_tabs)
-    return {"open_tabs": count, "registered": registered}
+    status = {"open_tabs": count, "registered": registered}
+    if body.recovered_tab_id is not None:
+        status["recovered_tab_id"] = recovered
+    return status
 
 
 
@@ -249,15 +261,22 @@ def api_tabs_unregister(body: app_contracts.TabRegisterIn):
                 retry_bundle = body.state
     with _tabs_lock:
         _open_tabs.pop(body.tab_id, None)
+        if body.tab_id in _recovered_closures:
+            # 旧页的关闭通知可能在草稿恢复成功之后才到达。
+            state_saved = True
+        if not state_saved:
+            _unsaved_closures.add(body.tab_id)
+        elif body.state:
+            _unsaved_closures.discard(body.tab_id)
         count = len(_open_tabs)
         if count == 0:
             _cancel_tab_expiry_timer_locked()
-            if AUTO_SHUTDOWN_ENABLED and state_saved:
+            if AUTO_SHUTDOWN_ENABLED and state_saved and not _unsaved_closures:
                 _cancel_final_state_retry_locked()
                 _arm_shutdown_timer()
             elif AUTO_SHUTDOWN_ENABLED and retry_bundle is not None:
                 logger.info("关闭页面最终状态尚未落盘，将在短延迟后重试一次。")
-                _schedule_final_state_retry_locked(retry_bundle)
+                _schedule_final_state_retry_locked(retry_bundle, body.tab_id)
         else:
             _cancel_shutdown_timer()
             _cancel_final_state_retry_locked()

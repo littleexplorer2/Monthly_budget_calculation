@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from pydantic import Field
 from typing import Literal
 import datetime as dt
@@ -36,10 +36,11 @@ SUBSCRIPTION_REGIONS = ("Mainland", "Overseas")
 
 
 
-def _normalize_subscription_applies_to(raw, path: str) -> dict[str, bool]:
+def _normalize_subscription_applies_to(item: dict, path: str) -> dict[str, bool]:
     """规范订阅适用区域；旧数据缺失该字段时兼容为两个区域都适用。"""
-    if raw is None:
+    if "appliesTo" not in item:
         return {region: True for region in SUBSCRIPTION_REGIONS}
+    raw = item["appliesTo"]
     if not isinstance(raw, dict) or set(raw) != set(SUBSCRIPTION_REGIONS):
         raise ValueError(f"{path} 必须同时包含 Mainland 和 Overseas")
     normalized = {}
@@ -155,7 +156,7 @@ class DefaultsResetIn(BaseModel):
 
 
 class DataUploadRequest(BaseModel):
-    user_confirmed: Literal[True] = Field(
+    user_confirmed: StrictBool = Field(
         description="用户已在本次操作中明确确认上传全部权威用户数据",
     )
 
@@ -164,7 +165,7 @@ class DataUploadRequest(BaseModel):
 class BackupRestoreIn(BaseModel):
     backup_id: str = Field(min_length=1, max_length=200)
     base_token: str = Field(min_length=64, max_length=64)
-    user_confirmed: Literal[True] = Field(
+    user_confirmed: StrictBool = Field(
         description="用户已在本次操作中明确确认用所选备份替换当前权威状态",
     )
 
@@ -173,6 +174,8 @@ class BackupRestoreIn(BaseModel):
 class TabRegisterIn(BaseModel):
     tab_id: str = Field(min_length=1, max_length=64, description="浏览器页面唯一标识")
     state: dict | None = Field(default=None, description="关闭页面前附带的 v2 脏实体包，先落盘再退出")
+    recovered_tab_id: str | None = Field(default=None, min_length=1, max_length=64,
+                                         description="原标签页草稿已恢复并确认落盘，解除其退出保护")
     state_omitted: bool = Field(
         default=False,
         description="最终状态超过浏览器 keepalive 限额；服务端不得自动退出",
@@ -206,7 +209,7 @@ class StoredMonthCalculateIn(BaseModel):
 
 
 class StateClearIn(BaseModel):
-    user_confirmed: bool = False
+    user_confirmed: StrictBool = False
     global_revision: int = Field(ge=0)
     month_revisions: dict[str, int] = Field(default_factory=dict)
 

@@ -422,10 +422,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .detail-table tbody tr:last-child td { border-bottom: 0; }
 .detail-table tbody td:first-child { font-weight: 600; }
 /* 明细表在窄卡片 / 手机上一行放不下时横向滚动，不挤压列 */
-#daily-details-table, #fixed-details-table, #extra-details-table { overflow-x: auto; }
+#daily-details-table, #fixed-details-table { overflow-x: auto; }
 #daily-details-table .detail-table { min-width: 520px; }
 #fixed-details-table .detail-table { min-width: 420px; }
-#extra-details-table .detail-table { min-width: 320px; }
 
 /* ---------- Analysis ---------- */
 .annual-year-controls {
@@ -541,6 +540,10 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   .annual-year-controls .ghost-btn { width: 100%; }
   .analysis-kpis { grid-template-columns: 1fr; }
   .analysis-toolbar .filter-group { width: 100%; }
+  .analysis-period { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .analysis-period .filter-label { grid-column: 1 / -1; }
+  .analysis-period .analysis-range-trigger { min-width: 0; gap: 4px; }
+  .analysis-period [data-analysis-range="to"] .analysis-range-options { left: auto; right: 0; }
   .analysis-chart { height: 300px; }
   .annual-budget-actions .cta { width: 100%; }
 }

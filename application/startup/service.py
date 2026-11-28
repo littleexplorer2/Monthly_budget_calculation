@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import logging
 import socket
 import sys
 import threading
 import webbrowser
 from application import api as app_api
-from application import backups as app_backups
 from application import config as app_config
 from application import defaults as app_defaults
 from application import lifecycle as app_lifecycle
@@ -41,14 +39,9 @@ def _assert_port_available(host: str, port: int) -> None:
 
 
 def _assert_loopback_host(host: str) -> None:
-    candidate = str(host).strip().lower().strip("[]")
-    if candidate == "localhost":
+    candidate = str(host).strip().lower()
+    if candidate in app_config.LOOPBACK_HOSTS:
         return
-    try:
-        if ipaddress.ip_address(candidate).is_loopback:
-            return
-    except ValueError:
-        pass
     raise RuntimeError("本工具只允许监听回环地址（127.0.0.1、::1 或 localhost）")
 
 
@@ -70,19 +63,40 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
+        args.host = args.host.strip().lower()
+        if args.host == "[::1]":
+            args.host = "::1"
         _assert_loopback_host(args.host)
+        if not 1 <= args.port <= 65535:
+            raise RuntimeError("端口必须为 1 至 65535 的整数")
         _assert_port_available(args.host, args.port)
     except RuntimeError as exc:
         parser.exit(3, f"错误：{exc}\n")
 
-    try:
-        migration = app_state.migrate_v1_to_v2()
-    except (OSError, ValueError) as exc:
-        parser.exit(4, f"错误：用户状态迁移/校验失败，未启动服务：{exc}\n")
-
     app_lifecycle.configure(auto_shutdown=not args.no_autoshutdown, grace=args.autoshutdown_grace)
+    host = f"[{args.host}]" if ":" in args.host else args.host
+    url = f"http://{host}:{args.port}/"
+    browser_timer = None
 
-    url = f"http://{args.host}:{args.port}/"
+    def ready(migration):
+        nonlocal browser_timer
+        _print_startup(args, url, migration)
+        if args.open_browser:
+            browser_timer = threading.Timer(1.2, webbrowser.open, args=(url,))
+            browser_timer.daemon = True
+            browser_timer.start()
+
+    import uvicorn
+    app_api.app.state.on_ready = ready
+    try:
+        uvicorn.run(app_api.app, host=args.host, port=args.port, log_level="info")
+    finally:
+        del app_api.app.state.on_ready
+        if browser_timer is not None:
+            browser_timer.cancel()
+
+
+def _print_startup(args, url, migration):
     print("=" * 60)
     print("多币种旅行预算计算器 Web 版已启动")
     print(f"地址：{url}")
@@ -123,32 +137,3 @@ def main() -> None:
         print("自动关闭：已禁用（--no-autoshutdown），请手动 Ctrl+C 停止服务")
     print("按 Ctrl+C 停止服务")
     print("=" * 60)
-
-    browser_timer = None
-    if args.open_browser:
-        browser_timer = threading.Timer(1.2, webbrowser.open, args=(url,))
-        browser_timer.daemon = True
-        browser_timer.start()
-
-    import uvicorn
-    try:
-        uvicorn.run(app_api.app, host=args.host, port=args.port, log_level="info")
-    finally:
-        if browser_timer is not None:
-            browser_timer.cancel()
-        try:
-            backup_path = app_backups.create_data_backup(
-                reason="server-process-stopped",
-                state_lock=app_state.state_disk_lock,
-                defaults_lock=app_defaults.defaults_disk_lock,
-            )
-            if backup_path is None:
-                logging.getLogger("budget-web").info(
-                    "当前没有完整 v2 状态；保留已有最新恢复点",
-                )
-            else:
-                logging.getLogger("budget-web").info(
-                    "最新退出备份已创建并执行单份保留：%s", backup_path,
-                )
-        except Exception:
-            logging.getLogger("budget-web").exception("服务已停止，但退出备份创建失败")

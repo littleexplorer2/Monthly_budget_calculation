@@ -5,16 +5,9 @@ import re
 
 from core.standards import validate_amount
 
-def calculate_annual_budget(amounts, average_rates):
-    """按“各币种全年金额 × 年初至截止日平均收盘汇率”计算人民币总额。
-
-    ``average_rates`` 只接收上层根据实际交易日 Close 算出的算术平均；
-    本函数不读取行情，便于用固定向量独立验证全年预算算法。
-    """
+def normalize_annual_amounts(amounts, *, path="全年预算"):
     if not isinstance(amounts, dict):
         raise ValueError("全年预算金额必须是「币种: 金额」对象")
-    if not isinstance(average_rates, dict):
-        raise ValueError("年平均汇率必须是「币种: 汇率」对象")
 
     normalized_amounts = {}
     for raw_currency, raw_amount in amounts.items():
@@ -23,8 +16,20 @@ def calculate_annual_budget(amounts, average_rates):
             raise ValueError(f"全年预算币种代码无效：{raw_currency}")
         if currency in normalized_amounts:
             raise ValueError(f"全年预算币种重复：{currency}")
-        validate_amount(raw_amount, f"全年预算.{currency}")
+        validate_amount(raw_amount, f"{path}.{currency}")
         normalized_amounts[currency] = float(raw_amount)
+    return normalized_amounts
+
+
+def calculate_annual_budget(amounts, average_rates):
+    """按“各币种全年金额 × 年初至截止日平均收盘汇率”计算人民币总额。
+
+    ``average_rates`` 只接收上层根据实际交易日 Close 算出的算术平均；
+    本函数不读取行情，便于用固定向量独立验证全年预算算法。
+    """
+    normalized_amounts = normalize_annual_amounts(amounts)
+    if not isinstance(average_rates, dict):
+        raise ValueError("年平均汇率必须是「币种: 汇率」对象")
 
     details = []
     total_cny = 0.0

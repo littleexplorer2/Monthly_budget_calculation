@@ -6,15 +6,20 @@ import time
 
 from .provider import get_historical_close_rates, get_historical_rates
 
-_RATES_CACHE: dict = {}              # key: (currency, start, end, rate_kind) -> (timestamp, pd.Series)
+_RATES_CACHE: dict = {}              # 月度 key 另含行情截止日
 _RATES_CACHE_LOCK = threading.Lock()
+_RATES_READY = threading.Condition(_RATES_CACHE_LOCK)
 _RATES_CACHE_KEY_LOCKS: dict = {}    # key -> threading.Lock，防止同一 key 并发重复下载
 _RATES_CACHE_REFRESHING: dict = {}   # key -> 强制刷新请求数；普通读取需等待
 RATES_CACHE_DEFAULT_TTL = 60 * 60    # 默认缓存 1 小时
 
 
-def _rates_cache_key(currency, start_date, end_date, rate_kind="monthly"):
-    return (currency, str(start_date), str(end_date), rate_kind)
+def _rates_cache_key(currency, start_date, end_date, rate_kind="monthly", *, as_of=None):
+    key = (currency, str(start_date), str(end_date), rate_kind)
+    if rate_kind == "monthly":
+        cutoff = min(str(as_of or datetime.date.today())[:10], str(end_date)[:10])
+        return (*key, cutoff)
+    return key
 
 
 def _get_rates_key_lock(key):
@@ -51,9 +56,11 @@ def _get_historical_rates_cached(currencies, start_date, end_date, *, fetcher, r
                                  ttl=RATES_CACHE_DEFAULT_TTL, force=False,
                                  fetcher_kwargs=None):
     """共享的进程内汇率缓存，按 rate_kind 隔离月度派生值与年度 Close。"""
+    currencies = tuple(dict.fromkeys(currencies))
     result = {}
     to_fetch = []
-    force_keys = [_rates_cache_key(curr, start_date, end_date, rate_kind) for curr in currencies]
+    as_of = (fetcher_kwargs or {}).get("as_of")
+    force_keys = [_rates_cache_key(curr, start_date, end_date, rate_kind, as_of=as_of) for curr in currencies]
     if force:
         # 强制刷新期间让普通请求等待，但在新数据成功前保留最后一个有效值。
         # 刷新调用本身失败会明确报错；之后的普通读取仍可使用未过期旧值。
@@ -61,12 +68,12 @@ def _get_historical_rates_cached(currencies, start_date, end_date, *, fetcher, r
             for key in force_keys:
                 _RATES_CACHE_REFRESHING[key] = _RATES_CACHE_REFRESHING.get(key, 0) + 1
     for curr in currencies:
-        key = _rates_cache_key(curr, start_date, end_date, rate_kind)
+        key = _rates_cache_key(curr, start_date, end_date, rate_kind, as_of=as_of)
         if not force:
-            with _RATES_CACHE_LOCK:
+            with _RATES_READY:
+                _RATES_READY.wait_for(lambda: key not in _RATES_CACHE_REFRESHING)
                 cached = _RATES_CACHE.get(key)
-                refreshing = bool(_RATES_CACHE_REFRESHING.get(key))
-            if not refreshing and _cached_rate_is_fresh(cached, end_date, rate_kind, ttl):
+            if _cached_rate_is_fresh(cached, end_date, rate_kind, ttl):
                 result[curr] = cached[1]
                 continue
         to_fetch.append((curr, key))
@@ -88,13 +95,14 @@ def _get_historical_rates_cached(currencies, start_date, end_date, *, fetcher, r
                 result[curr] = series
     finally:
         if force:
-            with _RATES_CACHE_LOCK:
+            with _RATES_READY:
                 for key in force_keys:
                     remaining = _RATES_CACHE_REFRESHING.get(key, 0) - 1
                     if remaining > 0:
                         _RATES_CACHE_REFRESHING[key] = remaining
                     else:
                         _RATES_CACHE_REFRESHING.pop(key, None)
+                _RATES_READY.notify_all()
     return result
 
 
@@ -122,19 +130,19 @@ def get_historical_close_rates_cached(currencies, start_date, end_date,
     )
 
 
-def get_rates_from_cache(currencies, start_date, end_date, ttl=RATES_CACHE_DEFAULT_TTL):
+def get_rates_from_cache(currencies, start_date, end_date, ttl=RATES_CACHE_DEFAULT_TTL, *, as_of=None):
     """仅从进程内缓存取汇率，不触发任何下载。
 
     供上层（Web 端磁盘缓存层）先查内存缓存、再查磁盘缓存、最后才下载。
     返回 {currency: pd.Series}，可能为空 dict。
     """
     result = {}
-    now = time.time()
     for curr in currencies:
-        key = _rates_cache_key(curr, start_date, end_date, "monthly")
-        with _RATES_CACHE_LOCK:
+        key = _rates_cache_key(curr, start_date, end_date, "monthly", as_of=as_of)
+        with _RATES_READY:
+            _RATES_READY.wait_for(lambda: key not in _RATES_CACHE_REFRESHING)
             cached = _RATES_CACHE.get(key)
-        if _cached_rate_is_fresh(cached, end_date, "monthly", ttl, now=now):
+        if _cached_rate_is_fresh(cached, end_date, "monthly", ttl):
             result[curr] = cached[1]
     return result
 

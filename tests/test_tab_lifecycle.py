@@ -8,6 +8,31 @@ from unittest import mock
 
 
 class TabLeaseTests(unittest.TestCase):
+    def setUp(self):
+        holds = mock.patch.object(lifecycle_service, "_unsaved_closures", set())
+        holds.start()
+        self.addCleanup(holds.stop)
+        recovered = mock.patch.object(lifecycle_service, "_recovered_closures", set())
+        recovered.start()
+        self.addCleanup(recovered.stop)
+
+    def test_another_clean_tab_cannot_close_a_server_with_an_unrecovered_draft(self):
+        tabs = {"draft": 1.0, "clean": 2.0}
+        with (mock.patch.object(lifecycle_service, "_open_tabs", tabs),
+              mock.patch.object(lifecycle_service, "_schedule_tab_expiry_check_locked"),
+              mock.patch.object(lifecycle_service, "_cancel_tab_expiry_timer_locked"),
+              mock.patch.object(lifecycle_service, "_arm_shutdown_timer") as shutdown):
+            with self.assertRaises(contracts_service.StateSaveError):
+                lifecycle_service.api_tabs_unregister(contracts_service.TabRegisterIn(tab_id="draft", state_omitted=True))
+            lifecycle_service.api_tabs_unregister(contracts_service.TabRegisterIn(tab_id="clean"))
+            shutdown.assert_not_called()
+            lifecycle_service.api_tabs_register(contracts_service.TabRegisterIn(tab_id="new"))
+            ack = lifecycle_service.api_tabs_heartbeat(contracts_service.TabRegisterIn(tab_id="new", recovered_tab_id="draft"))
+            self.assertEqual(ack["recovered_tab_id"], "draft")
+            lifecycle_service.api_tabs_unregister(contracts_service.TabRegisterIn(tab_id="draft", state_omitted=True))
+            lifecycle_service.api_tabs_unregister(contracts_service.TabRegisterIn(tab_id="new"))
+            shutdown.assert_called_once_with()
+
     def test_background_throttling_has_a_five_minute_lease_budget(self):
         self.assertGreaterEqual(lifecycle_service._TAB_LEASE_SECONDS, 300.0)
 
@@ -120,7 +145,7 @@ class TabLeaseTests(unittest.TestCase):
                 lifecycle_service.api_tabs_unregister(body)
         self.assertEqual(tabs, {})
         arm_shutdown.assert_not_called()
-        schedule_retry.assert_called_once_with(body.state)
+        schedule_retry.assert_called_once_with(body.state, body.tab_id)
 
     def test_final_state_retry_success_arms_shutdown_only_without_new_tabs(self):
         tabs = {}

@@ -1,6 +1,6 @@
 """纯标准校验与覆盖合并；每次调用显式接收默认标准快照。"""
 
-import math
+import sys
 import re
 
 def normalize_defaults_payload(payload: dict, *, default_extra: dict) -> dict:
@@ -102,7 +102,7 @@ def validate_amount(value, path):
     """校验预算标准金额为非负有限数字，否则抛出带定位路径的 ValueError。"""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"预算标准 {path} 必须是数字，当前为 {value!r}")
-    if not math.isfinite(float(value)) or value < 0:
+    if not 0 <= value <= sys.float_info.max:
         raise ValueError(f"预算标准 {path} 必须是非负有限数字，当前为 {value!r}")
 
 

@@ -558,6 +558,8 @@ function createApp(options = {}) {
   const win = {
     document: doc,
     localStorage: {
+      get length() { return storage.size; },
+      key: (i) => [...storage.keys()][i] ?? null,
       getItem: (k) => storage.get(k) ?? null,
       setItem: (k, v) => storage.set(k, String(v)),
       removeItem: (k) => storage.delete(k),
@@ -850,7 +852,7 @@ function createApp(options = {}) {
       collectAnalysisMonths: modules.analysis.collectAnalysisMonths, collectAnalysisRangeMonths: modules.analysis.collectAnalysisRangeMonths, renderAnalysis: modules.analysis.renderAnalysis, selectAnalysisRange: modules.analysis.selectAnalysisRange, handleAnalysisRangeKeydown: modules.analysis.handleAnalysisRangeKeydown, markCurrentResultStale: modules.results.markCurrentResultStale, addRange: modules.itinerary.addRange, deleteMonthData: modules.data.deleteMonthData, openDataManager: modules.data.openDataManager, restoreBackup: modules.data.restoreBackup,
       calculate: modules.monthly.calculate, changeMonth: modules.monthly.changeMonth, navigateToMonth: modules.monthly.navigateToMonth,
       saveMonthlyState: modules.persistence.saveState,
-      renderSubscriptions: modules.subscriptions.render, addSubscription: modules.subscriptions.addItem, updateSubscription: modules.subscriptions.updateField, subscriptionTotals: modules.subscriptions.totals, ensureSubscriptions: modules.subscriptions.ensureMonth,
+      renderSubscriptions: modules.subscriptions.render, addSubscription: modules.subscriptions.addItem, updateSubscription: modules.subscriptions.updateField, subscriptionTotals: modules.subscriptions.totals,
       renderAssets: modules.assets.render, loadAssetRates: modules.assets.loadRates, assetRateState: modules.assets.rateState, addAsset: modules.assets.addItem, updateAsset: modules.assets.updateField, updateAssetSetting: modules.assets.updateSetting, assetPortfolio: modules.assets.portfolio, assetSummary: modules.assets.compute,
     };
   `, context, { filename: 'app.js' });

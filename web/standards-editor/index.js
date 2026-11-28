@@ -12,7 +12,6 @@
         defaultsSaveInFlight: false,
         addStdCategory: 'variable',
         addStdToDefaults: false,
-        addStdRegion: 'Mainland',
       };
 
       /* --------------------------------------------------------------------------
@@ -161,8 +160,7 @@
         } else {
           state.standards[cat][loc][curr] = value;
         }
-        standardsModule.saveOverrides();        // 先把标准差异写入统一状态快照
-        persistenceModule.saveState();
+        persistenceModule.saveState(['standards']);
         travelModule.renderTravelPicker();   // 旅居金额变化同步到选择菜单
       }
 
@@ -314,16 +312,13 @@
         hint.classList.remove('dirty');
       }
 
-      // 固定预算币种的目标区域（默认标准弹窗里按分组按钮决定）
-
-      function openAddStandard(category, region) {
-        if (category === 'fixed') {
+      function openAddStandard(category) {
+        if (category !== 'variable' && category !== 'travel') {
           feedbackModule.toast('固定预算由订阅项目月均汇总生成，请在订阅管理中新增项目', 'info');
           return false;
         }
         runtime.addStdCategory = category;
         runtime.addStdToDefaults = !!state.editingDefaults && !!state.defaultsDraft;
-        runtime.addStdRegion = (region === 'Overseas' || region === 'Mainland') ? region : state.region;
         const form = sharedModule.$('#add-std-form');
         const title = sharedModule.$('#add-std-title');
         const note = sharedModule.$('#add-std-note');
@@ -347,14 +342,6 @@
             <div class="af-row"><label>每日预算</label><input type="number" id="af-daily" min="0" step="0.01" placeholder="当地货币金额"></div>
             <div class="af-row"><label>单次预算</label><input type="number" id="af-once" min="0" step="0.01" placeholder="每月一次的费用"></div>
             <p class="af-hint">提示：币种为 2-6 位字母代码（如 EUR）；汇率将从 Yahoo Finance 按 币种CNY=X 获取。</p>`;
-        } else {
-          title.textContent = runtime.addStdToDefaults ? '新建默认标准 · 固定预算币种' : '新建固定预算币种';
-          note.textContent = `为居住区域（${locationsModule.regionName(runtime.addStdRegion)}）新增一个固定预算币种：月额 × 当月平均汇率，每月只计算一次${scopeNote}。`;
-          form.innerHTML = `
-            <div class="af-row"><label>币种代码</label><input type="text" id="af-currency" placeholder="如：EUR" maxlength="6" style="text-transform:uppercase"></div>
-            <div class="af-row"><label>币种名称</label><input type="text" id="af-name" placeholder="如：欧元（可留空）" maxlength="20"></div>
-            <div class="af-row"><label>每月金额</label><input type="number" id="af-daily" min="0" step="0.01" placeholder="当地货币金额"></div>
-            <p class="af-hint">提示：该币种仅添加到 ${locationsModule.regionName(runtime.addStdRegion)}；汇率将从 Yahoo Finance 按 币种CNY=X 获取。</p>`;
         }
         feedbackModule.setElVisible(sharedModule.$('#add-std-modal'), true);
         const first = form.querySelector('input');
@@ -372,10 +359,8 @@
         const currency = val('#af-currency').toUpperCase();
         const daily = Number(val('#af-daily'));
         const once = Number(val('#af-once') || 0);
-        const currs = state.meta.currencies.concat(Object.keys(state.customCurrencies || {}));
-        const currTaken = (c) => currs.some((x) => x === c);
 
-        if (runtime.addStdCategory !== 'fixed' && !name) { feedbackModule.toast('请填写地点名称', 'warn'); return; }
+        if (!name) { feedbackModule.toast('请填写地点名称', 'warn'); return; }
         if (!/^[A-Z]{2,6}$/.test(currency)) { feedbackModule.toast('币种代码应为 2-6 位字母（如 EUR）', 'warn'); return; }
         if (!Number.isFinite(daily) || daily < 0) { feedbackModule.toast('请填写有效的非负金额', 'warn'); return; }
 
@@ -398,19 +383,9 @@
           state.standards.travel[key][currency] = { daily, once };
           // 已部分勾选时，新建地点默认纳入本次计算，以便立刻出现在旅居预算表中
           if (state.travelSelected instanceof Set) state.travelSelected.add(key);
-        } else {
-          if (!currTaken(currency) && !(state.standards.fixed[state.region] && currency in state.standards.fixed[state.region])) {
-            if (!state.customCurrencies[currency]) state.customCurrencies[currency] = name || currency;
-            if (!state.standards.fixed[state.region]) state.standards.fixed[state.region] = {};
-            state.standards.fixed[state.region][currency] = daily;
-          } else {
-            feedbackModule.toast(`币种 ${currency} 已存在`, 'warn');
-            return;
-          }
         }
 
-        standardsModule.saveOverrides();
-        persistenceModule.saveState();
+        persistenceModule.saveState(runtime.addStdCategory === 'travel' ? ['standards', 'options'] : ['standards']);
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
@@ -429,7 +404,7 @@
 
       /* ---------- 默认标准编辑模式下的新建 / 删除（改草稿，不落盘） ---------- */
 
-      /** 在默认标准草稿中新建定居/旅居地点或固定预算币种 */
+      /** 在默认标准草稿中新建定居/旅居地点 */
       function confirmAddDefaultStandard({ name, currency, daily, once }) {
         const draft = state.defaultsDraft;
         const ds = draft.standards;
@@ -445,17 +420,6 @@
           draft.locations.push({ key, name, category: 'travel', currency });
           ds.travel[key] = { [currency]: { daily, once } };
           draft.locationNames[key] = name;
-        } else {
-          // 目标区域在打开新建弹窗时按分组按钮锁定；重复判断只看该区域，便于同一币种加到境内与境外
-          const region = runtime.addStdRegion === 'Overseas' ? 'Overseas' : 'Mainland';
-          if (!ds.fixed[region]) ds.fixed[region] = {};
-          if (ds.fixed[region][currency] === undefined) {
-            draft.currencyNames[currency] = name || currency;
-            ds.fixed[region][currency] = daily;
-          } else {
-            feedbackModule.toast(`币种 ${currency} 已在${locationsModule.regionName(region)}固定预算中`, 'warn');
-            return;
-          }
         }
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
@@ -469,19 +433,10 @@
         const draft = state.defaultsDraft;
         if (!draft) return;
         const idx = draft.locations.findIndex((c) => c.key === locOrCurr);
-        if (idx >= 0) {
-          const c = draft.locations[idx];
-          if (c.category === 'variable') delete draft.standards.variable[c.key];
-          else {
-            delete draft.standards.travel[c.key];
-          }
-          draft.locations.splice(idx, 1);
-          delete draft.locationNames[c.key];
-        } else {
-          const region = state.region === 'Overseas' ? 'Overseas' : 'Mainland';
-          if (draft.standards.fixed[region]) delete draft.standards.fixed[region][locOrCurr];
-          delete draft.currencyNames[locOrCurr];
-        }
+        if (idx < 0) return;
+        const [removed] = draft.locations.splice(idx, 1);
+        delete draft.standards[removed.category][removed.key];
+        delete draft.locationNames[removed.key];
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
@@ -496,21 +451,14 @@
         }
         const customs = state.customLocations;
         const idx = customs.findIndex((c) => c.key === locOrCurr);
-        if (idx >= 0) {
-          const c = customs[idx];
-          if (c.category === 'variable') delete state.standards.variable[c.key];
-          else {
-            delete state.standards.travel[c.key];
-            if (state.travelSelected instanceof Set) state.travelSelected.delete(c.key);
-          }
-          customs.splice(idx, 1);
-        } else {
-          // 固定预算自定义币种
-          delete state.standards.fixed[state.region][locOrCurr];
-          delete state.customCurrencies[locOrCurr];
-        }
-        standardsModule.saveOverrides();
-        persistenceModule.saveState();
+        if (idx < 0) return;
+        const [removed] = customs.splice(idx, 1);
+        delete state.standards[removed.category][removed.key];
+        if (state.monthLocations) state.monthLocations = state.monthLocations.filter((loc) => loc.key !== removed.key);
+        if (state.monthLocationNames) delete state.monthLocationNames[removed.key];
+        const changed = ['standards'];
+        if (state.travelSelected instanceof Set && state.travelSelected.delete(removed.key)) changed.push('options');
+        persistenceModule.saveState(changed);
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();
@@ -518,7 +466,7 @@
       }
 
       function snapshotLocationNames() {
-        const names = { Extra: '额外预算', ...((state.meta && state.meta.location_names) || {}) };
+        const names = { Extra: '额外预算', ...(state.monthLocationNames || (state.meta && state.meta.location_names) || {}) };
         for (const loc of Object.keys(state.standards.variable || {})) names[loc] = locationsModule.locName(loc);
         for (const loc of Object.keys(state.standards.travel || {})) names[loc] = locationsModule.locName(loc);
         for (const c of state.customLocations || []) names[c.key] = c.name;
@@ -526,7 +474,7 @@
       }
 
       function snapshotCurrencyNames() {
-        const names = { ...((state.meta && state.meta.currency_names) || {}) };
+        const names = { ...(state.monthCurrencyNames || (state.meta && state.meta.currency_names) || {}) };
         Object.assign(names, state.customCurrencies || {});
         return names;
       }
@@ -612,21 +560,11 @@
       }
 
       function snapshotDraftLocationNames() {
-        const names = { Extra: '额外预算', ...((state.meta && state.meta.location_names) || {}) };
-        for (const loc of Object.keys((state.defaultsDraft && state.defaultsDraft.standards.variable) || {})) {
-          names[loc] = locationsModule.locName(loc);
-        }
-        for (const loc of Object.keys((state.defaultsDraft && state.defaultsDraft.standards.travel) || {})) {
-          names[loc] = locationsModule.locName(loc);
-        }
-        for (const c of (state.defaultsDraft && state.defaultsDraft.locations) || []) names[c.key] = c.name;
-        return names;
+        return { Extra: '额外预算', ...state.defaultsDraft.locationNames };
       }
 
       function snapshotDraftCurrencyNames() {
-        const names = { ...((state.meta && state.meta.currency_names) || {}) };
-        Object.assign(names, (state.defaultsDraft && state.defaultsDraft.currencyNames) || {});
-        return names;
+        return { ...state.defaultsDraft.currencyNames };
       }
 
       async function restoreFactoryDefaults() {
@@ -653,8 +591,7 @@
         subscriptionsModule.syncCurrentMonth();
         state.customLocations = [];
         state.customCurrencies = {};
-        standardsModule.saveOverrides();        // 无修改项时先移除统一状态里的覆盖 key
-        persistenceModule.saveState();
+        persistenceModule.saveState(['standards']);
         standardsViewModule.renderStandards();
         calendarModule.renderLocChips();
         travelModule.renderTravelPicker();

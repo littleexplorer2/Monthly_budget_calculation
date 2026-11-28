@@ -12,6 +12,7 @@ import json
 import math
 import pandas as pd
 import re
+import sys
 import threading
 import time
 from application import config as app_config
@@ -24,7 +25,7 @@ import logging
 logger = logging.getLogger("budget-web")
 
 
-RATES_DATA_DIR = app_config.BASE_DIR / "data" / "rates"
+RATES_DATA_DIR = app_config.DATA_DIR / "rates"
 
 
 
@@ -80,7 +81,8 @@ def _load_rates_month_file(year: int, month: int) -> dict | None:
 
 
 
-def _save_rates_month_file(year: int, month: int, series_map: dict[str, pd.Series]) -> None:
+def _save_rates_month_file(year: int, month: int, series_map: dict[str, pd.Series],
+                           *, as_of: dt.date | None = None) -> None:
     """把整月汇率写入磁盘缓存（原子写，Windows / macOS 均可）。
 
     读取、合并与原子替换位于同一个锁内，避免两个标签页同时写不同
@@ -94,7 +96,7 @@ def _save_rates_month_file(year: int, month: int, series_map: dict[str, pd.Serie
         return
     path = _rates_month_file(year, month)
     month_end = pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
-    today = pd.Timestamp(dt.date.today())
+    today = pd.Timestamp(as_of or dt.date.today())
     save_through = min(month_end, today)
     try:
         with _rates_disk_lock:
@@ -109,7 +111,7 @@ def _save_rates_month_file(year: int, month: int, series_map: dict[str, pd.Serie
                     if (pd.notna(v) and math.isfinite(float(v)) and float(v) > 0
                         and pd.Timestamp(d).normalize() <= save_through)
                 }
-                refreshed[curr] = dt.date.today().isoformat()
+                refreshed[curr] = today.date().isoformat()
             data["_meta"] = {
                 "schema": 1,
                 "rate_kind": "monthly_open_close_estimate",
@@ -121,13 +123,14 @@ def _save_rates_month_file(year: int, month: int, series_map: dict[str, pd.Serie
 
 
 
-def _disk_currency_cache_is_fresh(data: dict, currency: str, year: int, month: int) -> bool:
+def _disk_currency_cache_is_fresh(data: dict, currency: str, year: int, month: int,
+                                  *, as_of: dt.date | None = None) -> bool:
     """判断单币种磁盘缓存是否覆盖了应有区间且足够新。"""
     currency_data = data.get(currency) if isinstance(data, dict) else None
     if not isinstance(currency_data, dict) or not currency_data:
         return False
 
-    today = dt.date.today()
+    today = as_of or dt.date.today()
     month_start = dt.date(year, month, 1)
     month_end = (
         dt.date(year + 1, 1, 1) - dt.timedelta(days=1)
@@ -163,7 +166,7 @@ def _disk_currency_cache_is_fresh(data: dict, currency: str, year: int, month: i
     for day in expected_dates:
         value = currency_data.get(day)
         if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(float(value)) or float(value) <= 0):
+                or not (0 < value <= sys.float_info.max)):
             return False
     if (year, month) < (today.year, today.month):
         # 历史缓存可能是在当月中途生成后一直未刷新；只有确实覆盖月末
@@ -205,15 +208,16 @@ def _fetch_rates_parallel(currencies: list[str], start: str, end: str,
     current_day = as_of or dt.date.today()
     year, month = int(start[:4]), int(start[5:7])
 
-    rates: dict[str, pd.Series] = {}
-    missing = list(currencies)
+    rates = {}
+    if "CNY" in currencies:
+        rates.update(rates_core.get_historical_rates(["CNY"], start, end, as_of=current_day))
+    missing = [currency for currency in currencies if currency != "CNY"]
+    if not missing:
+        return rates
 
-    if refresh:
-        rates_core.purge_rates_cache(start, end, rate_kind="monthly")
-    else:
-        # 1) 进程内缓存命中（不触发下载）
-        rates = dict(rates_core.get_rates_from_cache(currencies, start, end))
-        missing = [c for c in currencies if c not in rates]
+    if not refresh:
+        rates.update(rates_core.get_rates_from_cache(missing, start, end, as_of=current_day))
+        missing = [currency for currency in missing if currency not in rates]
         if not missing:
             return rates
 
@@ -222,7 +226,7 @@ def _fetch_rates_parallel(currencies: list[str], start: str, end: str,
         if disk_data:
             for curr in missing:
                 if (curr in disk_data and disk_data[curr]
-                        and _disk_currency_cache_is_fresh(disk_data, curr, year, month)):
+                        and _disk_currency_cache_is_fresh(disk_data, curr, year, month, as_of=current_day)):
                     try:
                         rates[curr] = _series_from_disk(
                             disk_data[curr], start, end, as_of=current_day,
@@ -255,7 +259,7 @@ def _fetch_rates_parallel(currencies: list[str], start: str, end: str,
         if errors:
             raise app_contracts.RateFetchError("；".join(errors))
         rates.update(downloaded)
-        _save_rates_month_file(year, month, downloaded)
+        _save_rates_month_file(year, month, downloaded, as_of=current_day)
 
     return rates
 
@@ -376,11 +380,9 @@ def _annual_observed_through(stats: dict[str, dict]) -> str | None:
 
 
 
-def _annual_rates_payload(year: int, start: str, end: str, rates: dict[str, pd.Series],
-                          order: list[str], errors: dict[str, str] | None = None) -> dict:
+def _close_rates_payload(start, end, rates, order, errors):
     stats = rates_core.annual_rate_stats(rates, order)
     return {
-        "year": year,
         "start_date": start,
         "requested_through": end,
         "observed_through": _annual_observed_through(stats),
@@ -391,26 +393,6 @@ def _annual_rates_payload(year: int, start: str, end: str, rates: dict[str, pd.S
         "errors": errors or {},
         "complete": not bool(errors),
     }
-
-
-def _asset_rates_payload(start: str, end: str, rates: dict[str, pd.Series],
-                         order: list[str], errors: dict[str, str] | None = None) -> dict:
-    """资产换算使用的最近 365 天实际交易日 Close 均值。"""
-    stats = rates_core.annual_rate_stats(rates, order)
-    return {
-        "kind": "trailing_365_day_close_average",
-        "window_days": 365,
-        "start_date": start,
-        "requested_through": end,
-        "observed_through": _annual_observed_through(stats),
-        "source": "Yahoo Finance",
-        "price_field": "Close",
-        "non_trading_days": "excluded",
-        "stats": stats,
-        "errors": errors or {},
-        "complete": not bool(errors),
-    }
-
 
 
 # 这是面向页面探测的墙钟上限，不承诺中断 yfinance 内部已经开始的
@@ -514,7 +496,7 @@ def api_annual_rates(year: int,
     start, end = app_contracts.annual_bounds(year)
     curr_list = app_metadata.parse_currencies(currencies)
     rates, errors = _fetch_annual_close_rates(curr_list, start, end, refresh=refresh)
-    return _annual_rates_payload(year, start, end, rates, curr_list, errors)
+    return {"year": year, **_close_rates_payload(start, end, rates, curr_list, errors)}
 
 
 def api_asset_rates(currencies: str | None = "HKD,USD",
@@ -523,4 +505,5 @@ def api_asset_rates(currencies: str | None = "HKD,USD",
     start, end = app_contracts.trailing_year_bounds()
     curr_list = app_metadata.parse_currencies(currencies)
     rates, errors = _fetch_annual_close_rates(curr_list, start, end, refresh=refresh)
-    return _asset_rates_payload(start, end, rates, curr_list, errors)
+    return {"kind": "trailing_365_day_close_average", "window_days": 365,
+            **_close_rates_payload(start, end, rates, curr_list, errors)}

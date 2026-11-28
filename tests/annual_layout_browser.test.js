@@ -452,6 +452,8 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
         monthly: { left: monthly.left, right: monthly.right, top: monthly.top, bottom: monthly.bottom, width: monthly.width },
         annualInside: cardInsideViewport(annual),
         monthlyInside: cardInsideViewport(monthly),
+        periodControlsInside: [...document.querySelectorAll('.analysis-period summary')]
+          .every((control) => cardInsideViewport(control.getBoundingClientRect())),
         wrapper: {
           left: wrapperRect.left, right: wrapperRect.right,
           clientWidth: wrapper.clientWidth, scrollWidth: wrapper.scrollWidth,
@@ -464,6 +466,16 @@ test('浅色主题保持 desktop / 390px 既有布局且各预算页不水平溢
     assert.ok(mobile.monthly.top >= mobile.annual.bottom + 10, '窄屏两张主卡应纵向单列排列');
     assert.equal(mobile.annualInside, true);
     assert.equal(mobile.monthlyInside, true);
+    assert.equal(mobile.periodControlsInside, true);
+    const menu = await cdp.evaluate(`(() => {
+      const picker = document.querySelector('[data-analysis-range="to"]');
+      picker.querySelector('summary').click();
+      const rect = picker.querySelector('.analysis-range-options').getBoundingClientRect();
+      const inside = picker.open && rect.width > 0 && rect.left >= 0 && rect.right <= 391;
+      picker.querySelector('summary').click();
+      return inside;
+    })()`);
+    assert.equal(menu, true, '结束月份菜单打开后仍应位于 390px 视口内');
     assert.ok(mobile.wrapper.scrollWidth > mobile.wrapper.clientWidth, '窄屏年度表格应在容器内产生水平滚动');
     assert.match(mobile.wrapper.overflowX, /auto|scroll/);
     assert.ok(mobile.wrapper.left >= -1 && mobile.wrapper.right <= mobile.clientWidth + 1,

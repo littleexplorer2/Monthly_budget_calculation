@@ -76,7 +76,10 @@ test('explicit module injection shares a single persistence pipeline and preserv
   modules.state.state.month = 10;
   modules.persistence.runtime.serverStateReady = true;
   const requests = [];
-  modules.http.api = async (url, options) => { requests.push({ url, options }); return {}; };
+  modules.http.api = async (url, options) => {
+    requests.push({ url, options });
+    return { schemaVersion: 2, revision: 1, ...options.body.data };
+  };
   assert.equal(await modules.persistence.persist('now', 'annual'), true);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, '/api/global');
