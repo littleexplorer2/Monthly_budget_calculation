@@ -149,6 +149,17 @@ class ApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(actual_status, status, body)
         return body
 
+    def save_subscription_catalog(self, *items):
+        revision = self.request("GET", "/api/meta")["defaults_revision"]
+        return self.request("POST", "/api/defaults", {
+            **STANDARDS, "base_revision": revision, "subscriptions": list(items),
+        })
+
+    @staticmethod
+    def default_subscription(item_id, **overrides):
+        return {"id": item_id, "name": item_id, "currency": "CNY", "cycle": "monthly",
+                "amount": 12, "includeByDefault": True, **overrides}
+
     def test_non_local_browser_origin_is_rejected_before_write_route(self):
         body = self.request(
             "POST", "/api/months/2025-01/ensure", {}, status=403,
@@ -305,6 +316,137 @@ class ApplicationIntegrationTests(unittest.TestCase):
                 compatible = functions.calculate_travel_budget(rows, "Mainland", 2025, 1)
                 self.assertEqual(compatible["daily_details"], result["daily_details"])
         self.assertEqual(self.download.call_count, 1)  # facade 下载编排复用本次测试的内存缓存。
+
+    def test_month_created_after_region_update_only_charges_the_catalog_region(self):
+        old_default = self.default_subscription("regional-service", currency="HKD", amount=48)
+        self.save_subscription_catalog(old_default)
+        self.request("POST", "/api/months/2024-12/ensure", {})
+        previous_file = self.months_dir / "2024-12.json"
+        previous_bytes = previous_file.read_bytes()
+        overseas_only = {"Mainland": False, "Overseas": True}
+        self.save_subscription_catalog({**old_default, "appliesTo": overseas_only})
+
+        path = "/api/months/2025-01"
+        month = self.request("POST", path + "/ensure", {})["month"]
+        self.assertEqual(month["subscriptions"]["items"][0]["appliesTo"], overseas_only)
+        month["itinerary"] = {"Shenzhen": [{"start": "2025-01-01", "end": "2025-01-01"}]}
+        saved = self.request("PUT", path, {"base_revision": month["revision"], "data": month})
+        mainland = self.request("POST", path + "/calculate", {"base_revision": saved["revision"]})
+        self.assertEqual(mainland["result"]["fixed_details"], [])
+        self.download.assert_not_called()
+
+        self.download.side_effect = None
+        self.download.return_value = pd.DataFrame(
+            {"Open": [0.9], "Close": [0.9]}, index=pd.to_datetime(["2025-01-02"]),
+        )
+        month = mainland["month"]
+        month["options"]["region"] = "Overseas"
+        saved = self.request("PUT", path, {"base_revision": month["revision"], "data": month})
+        overseas = self.request("POST", path + "/calculate", {"base_revision": saved["revision"]})
+        self.assertEqual([(row["currency"], row["local_cost"], row["rmb_cost"])
+                          for row in overseas["result"]["fixed_details"]], [("HKD", 48, 43.2)])
+        self.assertEqual(self.download.call_args.args[0], "HKDCNY=X")
+        self.assertEqual(previous_file.read_bytes(), previous_bytes)
+
+    def test_reset_subscriptions_uses_latest_catalog_and_only_writes_the_target_month(self):
+        active = self.default_subscription("active")
+        stops_here = self.default_subscription("stops-here")
+        already_retired = self.default_subscription("already-retired")
+        self.save_subscription_catalog(active, stops_here, already_retired)
+        path = "/api/months/2025-01"
+        month = self.request("POST", path + "/ensure", {})["month"]
+        month["itinerary"] = {"Shenzhen": [{"start": "2025-01-01", "end": "2025-01-01"}]}
+        month["options"].update(region="Overseas", includeTravel=True, travelSelected=[])
+        month["standards"]["variable"]["Shenzhen"]["CNY"] = 123
+        local_only = self.default_subscription("local-only", includeByDefault=False)
+        month["subscriptions"] = {"items": [
+            {**active, "amount": 50, "included": False},
+            {**stops_here, "included": True, "includeByDefault": False},
+            {**local_only, "included": True},
+        ], "retiredIds": ["already-retired"]}
+        saved = self.request("PUT", path, {"base_revision": month["revision"], "data": month})
+        calculated = self.request("POST", path + "/calculate", {"base_revision": saved["revision"]})["month"]
+        self.request("POST", "/api/months/2025-03/ensure", {})
+        self.save_subscription_catalog(
+            {**active, "amount": 120, "cycle": "yearly", "name": "Latest name",
+             "currency": "HKD", "appliesTo": {"Mainland": False, "Overseas": True}},
+            stops_here, already_retired, self.default_subscription("inactive", includeByDefault=False),
+        )
+        untouched_files = [self.defaults_path, self.global_path, self.months_dir / "2025-03.json"]
+        untouched_bytes = [file.read_bytes() for file in untouched_files]
+
+        url = path + "/subscriptions/reset"
+        reset = self.request("POST", url, {"base_revision": calculated["revision"]})
+        self.assertEqual(reset["revision"], calculated["revision"] + 1)
+        for field in ("itinerary", "options", "standards", "createdAt", "createdFrom"):
+            self.assertEqual(reset[field], calculated[field])
+        self.assertTrue(reset["result"]["stale"])
+        self.assertEqual(reset["result"]["summary"], calculated["result"]["summary"])
+        self.assertEqual(reset["result"]["inputRevision"], calculated["result"]["inputRevision"])
+        restored, cancelled = reset["subscriptions"]["items"]
+        self.assertEqual(restored, {
+            "id": "active", "name": "Latest name", "currency": "HKD", "cycle": "yearly",
+            "amount": 120, "included": True, "includeByDefault": True,
+            "appliesTo": {"Mainland": False, "Overseas": True},
+        })
+        self.assertEqual(cancelled["id"], "stops-here")
+        self.assertFalse(cancelled["includeByDefault"])
+        self.assertEqual(reset["subscriptions"]["retiredIds"], ["already-retired", "local-only"])
+        self.assertEqual([file.read_bytes() for file in untouched_files], untouched_bytes)
+        self.assertEqual(self.request("GET", path), reset)
+        self.assertEqual(self.request("POST", url, {"base_revision": reset["revision"]}), reset)
+        conflict = self.request("POST", url, {"base_revision": calculated["revision"]}, status=409)
+        self.assertEqual(conflict["error"]["code"], "STATE_CONFLICT")
+        self.assertEqual(self.request("GET", path), reset)
+        next_month = self.request("POST", "/api/months/2025-02/ensure", {})["month"]
+        self.assertEqual([item["id"] for item in next_month["subscriptions"]["items"]], ["active"])
+
+    def test_reset_refuses_missing_month_and_unsaved_or_broken_catalog(self):
+        path = "/api/months/2025-01"
+        url = path + "/subscriptions/reset"
+        self.request("POST", url, {"base_revision": 1}, status=404)
+        month = self.request("POST", path + "/ensure", {})["month"]
+        month["subscriptions"]["items"] = [
+            {**self.default_subscription("monthly-item"), "included": True},
+        ]
+        month = self.request("PUT", path, {"base_revision": month["revision"], "data": month})
+        payload = {"base_revision": month["revision"]}
+        self.assertIn("尚未保存", self.request("POST", url, payload, status=400)["error"]["message"])
+        month_file = self.months_dir / "2025-01.json"
+        original = month_file.read_bytes()
+        for invalid in ("{ broken", json.dumps({**STANDARDS, "subscriptions": None})):
+            with self.subTest(invalid=invalid):
+                self.defaults_path.write_text(invalid, encoding="utf-8")
+                self.assertFalse(defaults_service.load_saved_defaults())
+                self.assertIn("损坏", self.request("POST", url, payload, status=400)["error"]["message"])
+                self.assertEqual(month_file.read_bytes(), original)
+        meta = self.request("GET", "/api/meta")
+        self.request("POST", "/api/defaults/reset", {"base_revision": meta["defaults_revision"]})
+        self.save_subscription_catalog()
+        reset = self.request("POST", url, payload)
+        self.assertEqual(reset["subscriptions"], {"items": [], "retiredIds": []})
+
+    def test_malformed_month_subscription_is_rejected_instead_of_calculating_as_empty(self):
+        self.save_subscription_catalog(self.default_subscription("configured"))
+        path = "/api/months/2025-01"
+        month = self.request("POST", path + "/ensure", {})["month"]
+        month["itinerary"] = {"Shenzhen": [{"start": "2025-01-01", "end": "2025-01-01"}]}
+        month = self.request("PUT", path, {"base_revision": month["revision"], "data": month})
+        file = self.months_dir / "2025-01.json"
+        for invalid in ([], None, False):
+            with self.subTest(invalid=invalid):
+                original = json.dumps({**month, "subscriptions": invalid}).encode("utf-8")
+                file.write_bytes(original)
+                listing = self.request("GET", "/api/months")
+                self.assertIn("2025-01.json", listing["errors"])
+                self.assertNotIn("2025-01", listing["months"])
+                for endpoint in ("/calculate", "/subscriptions/reset"):
+                    error = self.request("POST", path + endpoint, {"base_revision": month["revision"]}, status=400)
+                    self.assertIn("subscriptionsByMonth.2025-01", error["error"]["message"])
+                    self.assertEqual(file.read_bytes(), original)
+        del month["subscriptions"]
+        file.write_text(json.dumps(month), encoding="utf-8")
+        self.assertEqual(self.request("GET", path)["subscriptions"], {"items": [], "retiredIds": []})
 
     def test_missing_month_is_a_404_and_read_does_not_create_it(self):
         body = self.request("GET", "/api/months/2025-02", status=404)

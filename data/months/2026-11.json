@@ -6,8 +6,8 @@
     "kind": "migrated-v1",
     "defaultsRevision": "c4cb68362673a6dc7286f159502d502234264d016dac9b230076eca53bd8748c"
   },
-  "revision": 58,
-  "updatedAt": "2026-11-26T04:05:30Z",
+  "revision": 62,
+  "updatedAt": "2026-12-03T06:22:38Z",
   "itinerary": {
     "Hong_Kong": [
       {
@@ -290,10 +290,10 @@
     "summary": {
       "计算月份": "2026年11月",
       "居住区域": "Overseas",
-      "可变费用合计(人民币)": 3877.27,
-      "固定费用合计(人民币)": 908.93,
+      "可变费用合计(人民币)": 3877.1,
+      "固定费用合计(人民币)": 908.88,
       "额外预算合计(人民币)": 0.0,
-      "总预算(人民币)": 4786.2
+      "总预算(人民币)": 4785.97
     },
     "daily_details": [
       {
@@ -303,7 +303,7 @@
         "day_count": 26,
         "daily_standard_local": 160.0,
         "variable_cost_local": 4160.0,
-        "variable_cost_rmb": 3537.27
+        "variable_cost_rmb": 3537.1
       },
       {
         "location": "Shenzhen",
@@ -328,17 +328,17 @@
         "location": "Overseas",
         "type": "固定预算",
         "currency": "HKD",
-        "avg_rate": 0.8504,
+        "avg_rate": 0.8503,
         "local_cost": 814.0,
-        "rmb_cost": 692.21
+        "rmb_cost": 692.18
       },
       {
         "location": "Overseas",
         "type": "固定预算",
         "currency": "USD",
-        "avg_rate": 6.6697,
+        "avg_rate": 6.6683,
         "local_cost": 19.9,
-        "rmb_cost": 132.73
+        "rmb_cost": 132.7
       }
     ],
     "extra_details": [],
@@ -349,12 +349,12 @@
       "requested_month": "2026-11",
       "fallback": false
     },
-    "savedAt": "2026-11-26T04:05:30Z",
+    "savedAt": "2026-12-03T06:22:38Z",
     "region": "Overseas",
     "includeTravel": false,
     "budgetModel": "subscription-fixed-monthly-equivalent-v2",
     "stale": false,
-    "inputRevision": 57,
+    "inputRevision": 61,
     "staleReason": null
   }
 }

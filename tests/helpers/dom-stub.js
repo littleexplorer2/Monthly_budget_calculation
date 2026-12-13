@@ -530,6 +530,7 @@ function stateFixtureV2(raw, meta) {
  * @param {object} options.state  可注入的 v2 月份与全局状态夹具
  * @param {boolean|object|function} options.statePutFailure  模拟 v2 月份/全局写入失败
  * @param {object|function} options.monthlyBudget 可注入的 POST /api/months/{month}/calculate 返回
+ * @param {function} options.resetSubscriptions 可注入的当月恢复默认订阅响应，接收请求及当前月份
  * @param {object|function} options.backups 可注入的 GET /api/backups 返回
  * @param {object|function} options.restoreBackup 可注入的 POST /api/backups/restore 返回
  * @param {object|function} options.annualRates  可注入的 GET /api/annual-rates 返回
@@ -599,7 +600,7 @@ function createApp(options = {}) {
       if (u === '/api/months' && request.method === 'GET') {
         return send({ schemaVersion: 2, months: cloneJson(serverMonths) });
       }
-      const monthMatch = u.match(/^\/api\/months\/([^/?]+)(?:\/(ensure|calculate))?$/);
+      const monthMatch = u.match(/^\/api\/months\/([^/?]+)(?:\/(ensure|calculate|subscriptions\/reset))?$/);
       if (monthMatch) {
         const key = decodeURIComponent(monthMatch[1]);
         const action = monthMatch[2] || null;
@@ -631,7 +632,7 @@ function createApp(options = {}) {
                   retired.add(id);
                   continue;
                 }
-                inherited.push({ ...fromDefault(item), appliesTo: normalizeRegions(old) });
+                inherited.push(fromDefault(item));
                 inheritedIds.add(id);
               }
               for (const item of catalog) {
@@ -675,6 +676,15 @@ function createApp(options = {}) {
             };
           }
           return send({ created, month: cloneJson(serverMonths[key]) });
+        }
+        if (action === 'subscriptions/reset' && request.method === 'POST') {
+          const response = await options.resetSubscriptions(request, cloneJson(serverMonths[key]));
+          if (response.error) {
+            if (response.month) serverMonths[key] = cloneJson(response.month);
+            return { ok: false, status: response.status, json: async () => ({ error: response.error }) };
+          }
+          serverMonths[key] = cloneJson(response);
+          return send(cloneJson(response));
         }
         if (action === 'calculate' && request.method === 'POST') {
           const baseRevision = request.body.base_revision;

@@ -1,342 +1,134 @@
-/* 跨月已保存结果的筛选和图表展示。
- * 跨模块调用由 web/js/app.js 显式注入；模块只导出本职责的接口。
- */
+/* 跨月已保存结果的筛选和图表展示。 */
 (function register(registry) {
   'use strict';
   registry.analysis = Object.freeze({
     dependencies: Object.freeze(["feedback","results","shared","state"]),
-    create({ feedback: feedbackModule, results: resultsModule, shared: sharedModule, state: stateModule }, service = {}) {
+    create({ feedback, results, shared, state: stateModule }, service = {}) {
       const { state } = stateModule;
-
-      /* --------------------------------------------------------------------------
-       * 数据分析：各月总预算折线图
-       * 横轴 = 已保存计算结果的月份；纵轴 = 总预算（人民币）。
-       * 两组标签（境内/境外、是否旅居）：未勾选 = 不筛选并在横轴注释；勾选后按勾选项筛选，该组注释隐藏。
-       * ------------------------------------------------------------------------ */
-      function monthKeyToLabel(key) {
-        const [y, m] = String(key).split('-');
-        return `${y}年${m}月`;
-      }
-
+      const monthKeyToLabel = (k) => { const [y, m] = String(k).split('-'); return `${y}年${m}月`; };
+      const statusLabel = (s) => (s === 'stale' ? '结果过期' : s === 'pending' ? '待计算' : '');
       function collectAnalysisMonths() {
-        const results = resultsModule.loadResultsMap();
-        return Object.keys(results).sort().map((key) => {
-          const r = results[key];
-          if (r && r.stale) return null;
-          const total = r && r.summary ? Number(r.summary['总预算(人民币)']) : NaN;
+        const map = results.loadResultsMap();
+        return Object.keys(map).sort().map((key) => {
+          const r = map[key];
+          if (!r || r.stale) return null;
+          const total = r?.summary ? Number(r.summary['总预算(人民币)']) : NaN;
           if (!Number.isFinite(total)) return null;
-          const opt = (state.monthsByKey[key] && state.monthsByKey[key].options) || {};
-          const regionRaw = r.region || opt.region || (r.summary && r.summary['居住区域']) || 'Mainland';
-          const region = regionRaw === 'Overseas' ? 'Overseas' : 'Mainland';
-          let includeTravel;
-          if (r.includeTravel != null) includeTravel = !!r.includeTravel;
-          else if (opt.includeTravel != null) includeTravel = !!opt.includeTravel;
-          else includeTravel = false;
-          return { key, label: service.monthKeyToLabel(key), amount: total, region, includeTravel };
+          const opt = state.monthsByKey[key]?.options || {};
+          const region = (r.region || opt.region || r.summary?.['居住区域']) === 'Overseas' ? 'Overseas' : 'Mainland';
+          const includeTravel = r.includeTravel != null ? !!r.includeTravel : !!(opt.includeTravel);
+          return { key, label: monthKeyToLabel(key), amount: total, region, includeTravel };
         }).filter(Boolean);
       }
-
       function collectAnalysisRangeMonths() {
-        const results = resultsModule.loadResultsMap();
+        const map = results.loadResultsMap();
         return Object.keys(state.monthsByKey || {})
-          .filter((key) => /^\d{4}-(0[1-9]|1[0-2])$/.test(key)
-            && state.monthsByKey[key] && typeof state.monthsByKey[key] === 'object')
-          .sort()
-          .map((key) => {
-            const result = results[key];
-            const total = result && result.summary
-              ? Number(result.summary['总预算(人民币)']) : NaN;
-            let status = 'ready';
-            if (result && result.stale) status = 'stale';
-            else if (!result || !Number.isFinite(total)) status = 'pending';
-            return { key, label: service.monthKeyToLabel(key), status };
+          .filter((k) => /^\d{4}-(0[1-9]|1[0-2])$/.test(k) && state.monthsByKey[k] && typeof state.monthsByKey[k] === 'object')
+          .sort().map((key) => {
+            const r = map[key], total = r?.summary ? Number(r.summary['总预算(人民币)']) : NaN;
+            const status = r?.stale ? 'stale' : (!r || !Number.isFinite(total) ? 'pending' : 'ready');
+            return { key, label: monthKeyToLabel(key), status };
           });
       }
-
-      function readAnalysisFilters() {
-        const regionVals = sharedModule.$$('#analysis-tags-region input:checked').map((el) => el.value);
-        const travelVals = sharedModule.$$('#analysis-tags-travel input:checked').map((el) => el.value);
-        return {
-          from: (sharedModule.$('#analysis-from') && sharedModule.$('#analysis-from').value) || '',
-          to: (sharedModule.$('#analysis-to') && sharedModule.$('#analysis-to').value) || '',
-          regions: regionVals,
-          hideRegionAnno: regionVals.length > 0,
-          travels: travelVals.map((v) => v === '1'),
-          hideTravelAnno: travelVals.length > 0,
-        };
-      }
-
-      function analysisRangeStatusLabel(status) {
-        if (status === 'stale') return '结果过期';
-        if (status === 'pending') return '待计算';
-        return '';
-      }
-
       function renderAnalysisRangePicker(kind, months, selectedKey) {
-        const label = sharedModule.$(`[data-analysis-range-label="${kind}"]`);
-        const options = sharedModule.$(`[data-analysis-range-options="${kind}"]`);
-        const selected = months.find((month) => month.key === selectedKey);
-        if (label) {
-          label.textContent = selected
-            ? `${selected.label}${service.analysisRangeStatusLabel(selected.status)
-              ? ` · ${service.analysisRangeStatusLabel(selected.status)}` : ''}`
-            : '暂无月份';
-        }
-        if (!options) return;
-        if (!months.length) {
-          options.innerHTML = '<span class="analysis-range-empty">暂无已保存月份</span>';
-          return;
-        }
-        options.innerHTML = months.map((month) => {
-          const status = service.analysisRangeStatusLabel(month.status);
-          return `<button type="button" role="option" aria-selected="${month.key === selectedKey ? 'true' : 'false'}"
-            class="analysis-range-option${month.key === selectedKey ? ' is-selected' : ''}"
-            data-action="select-analysis-range" data-range-kind="${kind}" data-month="${sharedModule.esc(month.key)}">
-            <span>${sharedModule.esc(month.label)}</span>${status ? `<small>${sharedModule.esc(status)}</small>` : ''}
-          </button>`;
-        }).join('');
+        const label = shared.$(`[data-analysis-range-label="${kind}"]`), opts = shared.$(`[data-analysis-range-options="${kind}"]`);
+        const sel = months.find((m) => m.key === selectedKey);
+        if (label) label.textContent = sel ? `${sel.label}${statusLabel(sel.status) ? ` · ${statusLabel(sel.status)}` : ''}` : '暂无月份';
+        if (!opts) return;
+        opts.innerHTML = months.length ? months.map((m) => {
+          const st = statusLabel(m.status);
+          return `<button type="button" role="option" aria-selected="${m.key === selectedKey ? 'true' : 'false'}" class="analysis-range-option${m.key === selectedKey ? ' is-selected' : ''}" data-action="select-analysis-range" data-range-kind="${kind}" data-month="${shared.esc(m.key)}"><span>${shared.esc(m.label)}</span>${st ? `<small>${shared.esc(st)}</small>` : ''}</button>`;
+        }).join('') : '<span class="analysis-range-empty">暂无已保存月份</span>';
       }
-
       function fillAnalysisRangeSelects(allMonths) {
-        const months = (Array.isArray(allMonths) ? allMonths : []).map((value) => (
-          typeof value === 'string'
-            ? { key: value, label: service.monthKeyToLabel(value), status: 'ready' }
-            : value
-        )).filter((month) => month && typeof month.key === 'string');
-        const allKeys = months.map((month) => month.key);
-        const fromInput = sharedModule.$('#analysis-from');
-        const toInput = sharedModule.$('#analysis-to');
-        if (!fromInput || !toInput) return;
-        const prevFrom = fromInput.value;
-        const prevTo = toInput.value;
-        if (!allKeys.length) {
-          fromInput.value = '';
-          toInput.value = '';
-          service.renderAnalysisRangePicker('from', months, '');
-          service.renderAnalysisRangePicker('to', months, '');
-          return;
-        }
-        fromInput.value = allKeys.includes(prevFrom) ? prevFrom : allKeys[0];
-        toInput.value = allKeys.includes(prevTo) ? prevTo : allKeys[allKeys.length - 1];
-        if (fromInput.value > toInput.value) {
-          const tmp = fromInput.value;
-          fromInput.value = toInput.value;
-          toInput.value = tmp;
-        }
-        service.renderAnalysisRangePicker('from', months, fromInput.value);
-        service.renderAnalysisRangePicker('to', months, toInput.value);
+        const months = (Array.isArray(allMonths) ? allMonths : []).map((v) => (typeof v === 'string' ? { key: v, label: monthKeyToLabel(v), status: 'ready' } : v)).filter((m) => typeof m?.key === 'string');
+        const keys = months.map((m) => m.key), fromIn = shared.$('#analysis-from'), toIn = shared.$('#analysis-to');
+        if (!fromIn || !toIn) return;
+        if (!keys.length) { fromIn.value = toIn.value = ''; renderAnalysisRangePicker('from', months, ''); renderAnalysisRangePicker('to', months, ''); return; }
+        fromIn.value = keys.includes(fromIn.value) ? fromIn.value : keys[0];
+        toIn.value = keys.includes(toIn.value) ? toIn.value : keys[keys.length - 1];
+        if (fromIn.value > toIn.value) [fromIn.value, toIn.value] = [toIn.value, fromIn.value];
+        renderAnalysisRangePicker('from', months, fromIn.value); renderAnalysisRangePicker('to', months, toIn.value);
       }
-
       function selectAnalysisRange(kind, monthKey) {
-        if (!['from', 'to'].includes(kind)) return false;
-        const months = service.collectAnalysisRangeMonths();
-        if (!months.some((month) => month.key === monthKey)) return false;
-        const input = sharedModule.$(`#analysis-${kind}`);
-        const otherKind = kind === 'from' ? 'to' : 'from';
-        const otherInput = sharedModule.$(`#analysis-${otherKind}`);
-        if (!input || !otherInput) return false;
+        if (!['from', 'to'].includes(kind) || !service.collectAnalysisRangeMonths().some((m) => m.key === monthKey)) return false;
+        const input = shared.$(`#analysis-${kind}`), other = shared.$(`#analysis-${kind === 'from' ? 'to' : 'from'}`);
+        if (!input || !other) return false;
         input.value = monthKey;
-        if (input.value > otherInput.value && kind === 'from') otherInput.value = input.value;
-        if (input.value < otherInput.value && kind === 'to') otherInput.value = input.value;
-        const details = sharedModule.$(`details[data-analysis-range="${kind}"]`);
+        if ((kind === 'from' && input.value > other.value) || (kind === 'to' && input.value < other.value)) other.value = input.value;
+        const details = shared.$(`details[data-analysis-range="${kind}"]`);
         if (details) details.open = false;
         service.renderAnalysis();
-        const trigger = details && details.querySelector('summary');
-        if (trigger) trigger.focus();
+        details?.querySelector('summary')?.focus();
         return true;
       }
-
       function handleAnalysisRangeKeydown(event) {
         const options = event.target.closest('.analysis-range-options');
         if (!options) return false;
-        const buttons = Array.from(options.querySelectorAll('.analysis-range-option'));
-        if (!buttons.length) return false;
-        const current = buttons.indexOf(event.target.closest('.analysis-range-option'));
-        let next = null;
-        if (event.key === 'ArrowDown') next = buttons[Math.min(buttons.length - 1, Math.max(0, current + 1))];
-        else if (event.key === 'ArrowUp') next = buttons[Math.max(0, current < 0 ? 0 : current - 1)];
-        else if (event.key === 'Home') next = buttons[0];
-        else if (event.key === 'End') next = buttons[buttons.length - 1];
-        else if (event.key === 'Escape') {
-          const details = options.closest('details');
-          if (details) {
-            details.open = false;
-            const trigger = details.querySelector('summary');
-            if (trigger) trigger.focus();
-          }
-          event.preventDefault();
-          return true;
+        const btns = Array.from(options.querySelectorAll('.analysis-range-option'));
+        if (!btns.length) return false;
+        const cur = btns.indexOf(event.target.closest('.analysis-range-option'));
+        if (event.key === 'Escape') {
+          const d = options.closest('details');
+          if (d) { d.open = false; d.querySelector('summary')?.focus(); }
+          event.preventDefault(); return true;
         }
-        if (!next) return false;
-        next.focus();
-        next.scrollIntoView({ block: 'nearest' });
-        event.preventDefault();
-        return true;
+        const idxMap = { ArrowDown: Math.min(btns.length - 1, Math.max(0, cur + 1)), ArrowUp: Math.max(0, cur < 0 ? 0 : cur - 1), Home: 0, End: btns.length - 1 };
+        if (!(event.key in idxMap)) return false;
+        const next = btns[idxMap[event.key]];
+        next.focus(); next.scrollIntoView({ block: 'nearest' }); event.preventDefault(); return true;
       }
-
       function handleAnalysisRangeToggle(details) {
-        if (!details || !details.open) return false;
-        sharedModule.$$('details[data-analysis-range]').forEach((candidate) => {
-          if (candidate !== details) candidate.open = false;
-        });
-        const selected = details.querySelector('.analysis-range-option.is-selected')
-          || details.querySelector('.analysis-range-option');
-        if (selected) selected.scrollIntoView({ block: 'nearest' });
+        if (!details?.open) return false;
+        shared.$$('details[data-analysis-range]').forEach((c) => { if (c !== details) c.open = false; });
+        (details.querySelector('.analysis-range-option.is-selected') || details.querySelector('.analysis-range-option'))?.scrollIntoView({ block: 'nearest' });
         return true;
       }
-
-      function destroyAnalysisChart() {
-        if (state.analysisChart && typeof state.analysisChart.dispose === 'function') {
-          state.analysisChart.dispose();
-        }
-        state.analysisChart = null;
-      }
-
-      function resizeAnalysisChart() {
-        if (state.analysisChart) state.analysisChart.resize();
-      }
-
+      function destroyAnalysisChart() { state.analysisChart?.dispose?.(); state.analysisChart = null; }
+      const resizeAnalysisChart = () => { if (state.analysisChart) state.analysisChart.resize(); };
       function renderAnalysis() {
-        const host = sharedModule.$('#analysis-chart');
-        const empty = sharedModule.$('#analysis-empty');
-        const legend = sharedModule.$('#analysis-legend');
+        const host = shared.$('#analysis-chart'), empty = shared.$('#analysis-empty'), legend = shared.$('#analysis-legend');
         if (!host) return;
-
-        const rangeMonths = service.collectAnalysisRangeMonths();
-        service.fillAnalysisRangeSelects(rangeMonths);
+        fillAnalysisRangeSelects(service.collectAnalysisRangeMonths());
         const all = service.collectAnalysisMonths();
-        const filters = service.readAnalysisFilters();
-
-        let rows = all.filter((m) => {
-          if (filters.from && m.key < filters.from) return false;
-          if (filters.to && m.key > filters.to) return false;
-          if (filters.regions.length && !filters.regions.includes(m.region)) return false;
-          if (filters.travels.length && !filters.travels.includes(m.includeTravel)) return false;
-          return true;
-        });
-
-        const total = rows.reduce((sum, row) => sum + row.amount, 0);
-        const countEl = sharedModule.$('#analysis-month-count');
-        const totalEl = sharedModule.$('#analysis-month-total');
-        const averageEl = sharedModule.$('#analysis-month-average');
-        if (countEl) countEl.textContent = String(rows.length);
-        if (totalEl) totalEl.textContent = `¥ ${sharedModule.fmtMoney(total)}`;
-        if (averageEl) averageEl.textContent = `¥ ${sharedModule.fmtMoney(rows.length ? total / rows.length : 0)}`;
-        const showRegion = !filters.hideRegionAnno;
-        const showTravel = !filters.hideTravelAnno;
-
-        if (legend) {
-          const bits = [];
-          if (showRegion) {
-            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#00805f"></i>内地</span>');
-            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#265fce"></i>境外</span>');
-          }
-          if (showTravel) {
-            bits.push('<span class="lg-item"><i class="lg-dot" style="background:#8a9299"></i>不含旅居</span>');
-            bits.push('<span class="lg-item"><i class="lg-dia"></i>含旅居</span>');
-          }
-          legend.innerHTML = bits.join('');
-        }
-
+        const regions = shared.$$('#analysis-tags-region input:checked').map((e) => e.value);
+        const travels = shared.$$('#analysis-tags-travel input:checked').map((e) => e.value === '1');
+        const from = shared.$('#analysis-from')?.value || '', to = shared.$('#analysis-to')?.value || '';
+        const rows = all.filter((m) => (!from || m.key >= from) && (!to || m.key <= to) && (!regions.length || regions.includes(m.region)) && (!travels.length || travels.includes(m.includeTravel)));
+        const total = rows.reduce((s, r) => s + r.amount, 0);
+        shared.setText('#analysis-month-count', String(rows.length));
+        shared.setText('#analysis-month-total', `¥ ${shared.fmtMoney(total)}`);
+        shared.setText('#analysis-month-average', `¥ ${shared.fmtMoney(rows.length ? total / rows.length : 0)}`);
+        const showReg = !regions.length, showTrv = !travels.length;
+        if (legend) legend.innerHTML = [
+          ...(showReg ? ['<span class="lg-item"><i class="lg-dot" style="background:#00805f"></i>内地</span>', '<span class="lg-item"><i class="lg-dot" style="background:#265fce"></i>境外</span>'] : []),
+          ...(showTrv ? ['<span class="lg-item"><i class="lg-dot" style="background:#8a9299"></i>不含旅居</span>', '<span class="lg-item"><i class="lg-dia"></i>含旅居</span>'] : []),
+        ].join('');
         if (!rows.length) {
-          service.destroyAnalysisChart();
-          host.classList.add('is-empty');
-          host.style.height = '0px';
-          feedbackModule.setElVisible(empty, true);
-          if (empty) {
-            empty.textContent = all.length
-              ? '当前时间段或标签下没有月份。请调整筛选后再试。'
-              : '还没有可绘制的月份。请先在各月添加行程并更新预算，本页会自动读取已保存结果。';
-          }
+          destroyAnalysisChart(); host.classList.add('is-empty'); host.style.height = '0px'; feedback.setElVisible(empty, true);
+          if (empty) empty.textContent = all.length ? '当前时间段或标签下没有月份。请调整筛选后再试。' : '还没有可绘制的月份。请先在各月添加行程并更新预算，本页会自动读取已保存结果。';
           return;
         }
-
-        feedbackModule.setElVisible(empty, false);
-        host.classList.remove('is-empty');
-        host.style.height = '';
-
-        const data = rows.map((m) => ({
-          value: m.amount,
-          itemStyle: { color: showRegion ? (m.region === 'Overseas' ? '#265fce' : '#00805f') : '#00805f' },
-          symbol: showTravel ? (m.includeTravel ? 'diamond' : 'circle') : 'circle',
-          symbolSize: showTravel && m.includeTravel ? 14 : 9,
-        }));
-
-        if (!state.analysisChart) {
-          state.analysisChart = echarts.init(host);
-        }
-
+        feedback.setElVisible(empty, false); host.classList.remove('is-empty'); host.style.height = '';
+        if (!state.analysisChart) state.analysisChart = echarts.init(host);
         state.analysisChart.setOption({
           tooltip: {
-            trigger: 'axis',
-            backgroundColor: 'rgba(255, 255, 255, 0.98)',
-            borderColor: '#e2e9ed',
-            textStyle: { color: '#324c5b' },
+            trigger: 'axis', backgroundColor: 'rgba(255, 255, 255, 0.98)', borderColor: '#e2e9ed', textStyle: { color: '#324c5b' },
             extraCssText: 'box-shadow:0 8px 24px rgba(50,76,91,.14);border-radius:8px;',
-            formatter: (params) => {
-              const p = params && params[0];
-              if (!p) return '';
-              const row = rows[p.dataIndex];
-              if (!row) return '';
-              const tags = [
-                row.region === 'Overseas' ? '境外' : '内地',
-                row.includeTravel ? '含旅居' : '不含旅居',
-              ];
-              return `${row.label}<br/>总预算 ¥ ${sharedModule.fmtMoney(row.amount)}<br/>${tags.join(' · ')}`;
-            },
+            formatter: (ps) => { const r = rows[ps?.[0]?.dataIndex]; return r ? `${r.label}<br/>总预算 ¥ ${shared.fmtMoney(r.amount)}<br/>${r.region === 'Overseas' ? '境外' : '内地'} · ${r.includeTravel ? '含旅居' : '不含旅居'}` : ''; },
           },
-          grid: { left: 64, right: 28, top: 28, bottom: showRegion || showTravel ? 72 : 48 },
-          xAxis: {
-            type: 'category',
-            data: rows.map((m) => m.key),
-            axisLine: { lineStyle: { color: '#c8d4db' } },
-            axisTick: { lineStyle: { color: '#c8d4db' } },
-            axisLabel: {
-              interval: 0,
-              hideOverlap: true,
-              color: '#5a6f7c',
-              formatter: (value) => service.monthKeyToLabel(value),
-            },
-          },
-          yAxis: {
-            type: 'value',
-            name: '总预算（人民币）',
-            nameTextStyle: { color: '#5a6f7c' },
-            splitLine: { lineStyle: { color: '#edf2f5' } },
-            axisLabel: {
-              color: '#5a6f7c',
-              formatter: (v) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)),
-            },
-          },
-          series: [{
-            name: '总预算',
-            type: 'line',
-            smooth: true,
-            showSymbol: true,
-            symbol: 'circle',
-            lineStyle: { width: 3, color: '#00805f' },
-            data,
-          }],
+          grid: { left: 64, right: 28, top: 28, bottom: showReg || showTrv ? 72 : 48 },
+          xAxis: { type: 'category', data: rows.map((m) => m.key), axisLine: { lineStyle: { color: '#c8d4db' } }, axisTick: { lineStyle: { color: '#c8d4db' } }, axisLabel: { interval: 0, hideOverlap: true, color: '#5a6f7c', formatter: monthKeyToLabel } },
+          yAxis: { type: 'value', name: '总预算（人民币）', nameTextStyle: { color: '#5a6f7c' }, splitLine: { lineStyle: { color: '#edf2f5' } }, axisLabel: { color: '#5a6f7c', formatter: (v) => (v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v)) } },
+          series: [{ name: '总预算', type: 'line', smooth: true, showSymbol: true, symbol: 'circle', lineStyle: { width: 3, color: '#00805f' },
+            data: rows.map((m) => ({ value: m.amount, itemStyle: { color: showReg && m.region === 'Overseas' ? '#265fce' : '#00805f' }, symbol: showTrv && m.includeTravel ? 'diamond' : 'circle', symbolSize: showTrv && m.includeTravel ? 14 : 9 })) }],
         }, true);
       }
-
-      Object.assign(service, {
-        monthKeyToLabel,
-        collectAnalysisMonths,
-        collectAnalysisRangeMonths,
-        readAnalysisFilters,
-        analysisRangeStatusLabel,
-        renderAnalysisRangePicker,
-        fillAnalysisRangeSelects,
-        selectAnalysisRange,
-        handleAnalysisRangeKeydown,
-        handleAnalysisRangeToggle,
-        destroyAnalysisChart,
-        resizeAnalysisChart,
-        renderAnalysis,
+      return Object.assign(service, {
+        monthKeyToLabel, collectAnalysisMonths, collectAnalysisRangeMonths, fillAnalysisRangeSelects,
+        selectAnalysisRange, handleAnalysisRangeKeydown, handleAnalysisRangeToggle,
+        destroyAnalysisChart, resizeAnalysisChart, renderAnalysis,
       });
-
-      return service;
     },
   });
 })(window.BudgetModules || (window.BudgetModules = Object.create(null)));

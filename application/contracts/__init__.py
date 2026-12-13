@@ -24,6 +24,7 @@ from .service import (
     TabRegisterIn,
     MonthStateWriteIn,
     MonthEnsureIn,
+    MonthSubscriptionsResetIn,
     MonthDeleteIn,
     GlobalStateWriteIn,
     MonthSelectionIn,

@@ -96,7 +96,7 @@
       "amount": 48.0,
       "includeByDefault": true,
       "appliesTo": {
-        "Mainland": true,
+        "Mainland": false,
         "Overseas": true
       }
     },
@@ -126,7 +126,7 @@
     },
     {
       "id": "sub-b12b9901-f57d-401f-b692-2e87075728f9",
-      "name": "iCloud+订阅",
+      "name": "iCloud+ 订阅",
       "currency": "HKD",
       "cycle": "monthly",
       "amount": 8.0,
@@ -173,23 +173,11 @@
       }
     },
     {
-      "id": "sub-9deaf092-ba75-479d-96e5-b30f6261c3a3",
-      "name": "Token",
-      "currency": "CNY",
-      "cycle": "monthly",
-      "amount": 50.0,
-      "includeByDefault": true,
-      "appliesTo": {
-        "Mainland": true,
-        "Overseas": true
-      }
-    },
-    {
       "id": "sub-c3b9ead6-512b-46f6-8b35-209d51d59797",
-      "name": "ChatGPT Pro 订阅",
+      "name": "ChatGPT Plus 订阅",
       "currency": "HKD",
       "cycle": "monthly",
-      "amount": 720.0,
+      "amount": 120.0,
       "includeByDefault": true,
       "appliesTo": {
         "Mainland": true,
@@ -202,6 +190,30 @@
       "currency": "USD",
       "cycle": "monthly",
       "amount": 9.9,
+      "includeByDefault": true,
+      "appliesTo": {
+        "Mainland": true,
+        "Overseas": true
+      }
+    },
+    {
+      "id": "sub-3db9b82e-1196-48e5-abc4-034581bc14b7",
+      "name": "Google AI Pro 订阅",
+      "currency": "HKD",
+      "cycle": "monthly",
+      "amount": 158.0,
+      "includeByDefault": true,
+      "appliesTo": {
+        "Mainland": true,
+        "Overseas": true
+      }
+    },
+    {
+      "id": "sub-f60db6fe-b1f0-45ef-aebb-c5c207d48bea",
+      "name": "Grok Build Premium 订阅",
+      "currency": "HKD",
+      "cycle": "monthly",
+      "amount": 235.0,
       "includeByDefault": true,
       "appliesTo": {
         "Mainland": true,

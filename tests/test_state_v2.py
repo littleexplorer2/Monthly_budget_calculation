@@ -128,7 +128,8 @@ class StateV2Tests(unittest.TestCase):
         april, _ = v2.ensure_month("2026-04")
         item = april["subscriptions"]["items"][0]
         self.assertEqual(item["amount"], 8.0, "新月份重新使用目录标准金额")
-        self.assertEqual(item["appliesTo"], {"Mainland": False, "Overseas": True})
+        self.assertEqual(item["appliesTo"], {"Mainland": True, "Overseas": True},
+                         "当月的适用区域编辑不能覆盖新月份的默认目录")
 
         # 普通 PUT 已落盘、但响应尚未返回时，关闭页会用旧 base_revision
         # 重放相同实体。这应是幂等成功，不能阻止最后一个标签页退出。

@@ -1,0 +1,381 @@
+{
+  "schemaVersion": 2,
+  "month": "2026-12",
+  "createdAt": "2026-12-06T06:22:39.105426+00:00",
+  "createdFrom": {
+    "kind": "defaults",
+    "defaultsRevision": "5e7cf9006827bdc0068741b34b875a468cebaa31cf9f739b1662a656c7c1afb0"
+  },
+  "revision": 1796538159105455,
+  "updatedAt": "2026-12-13T04:58:13Z",
+  "itinerary": {
+    "Hong_Kong": [
+      {
+        "start": "2026-12-01",
+        "end": "2026-12-10"
+      },
+      {
+        "start": "2026-12-14",
+        "end": "2026-12-25"
+      },
+      {
+        "start": "2026-12-27",
+        "end": "2026-12-30"
+      }
+    ],
+    "Shenzhen": [
+      {
+        "start": "2026-12-11",
+        "end": "2026-12-13"
+      },
+      {
+        "start": "2026-12-26",
+        "end": "2026-12-26"
+      },
+      {
+        "start": "2026-12-31",
+        "end": "2026-12-31"
+      }
+    ]
+  },
+  "options": {
+    "region": "Overseas",
+    "includeTravel": false,
+    "travelSelected": null,
+    "savedAt": "2026-12-06T06:23:09.138Z"
+  },
+  "standards": {
+    "_snapshot": true,
+    "variable": {
+      "Shenzhen": {
+        "CNY": 85.0
+      },
+      "Hong_Kong": {
+        "HKD": 160.0
+      },
+      "Chengdu": {
+        "CNY": 30.0
+      }
+    },
+    "travel": {
+      "Shanghai": {
+        "CNY": {
+          "daily": 175.0,
+          "once": 200.0
+        }
+      },
+      "Taipei": {
+        "TWD": {
+          "daily": 1450.0,
+          "once": 1000.0
+        }
+      },
+      "Bangkok": {
+        "THB": {
+          "daily": 1100.0,
+          "once": 2000.0
+        }
+      }
+    },
+    "custom_locations": [],
+    "custom_currencies": {},
+    "_locations": [
+      {
+        "key": "Shenzhen",
+        "name": "深圳",
+        "category": "variable",
+        "currency": "CNY",
+        "currency_name": "人民币"
+      },
+      {
+        "key": "Hong_Kong",
+        "name": "香港",
+        "category": "variable",
+        "currency": "HKD",
+        "currency_name": "港币"
+      },
+      {
+        "key": "Chengdu",
+        "name": "成都",
+        "category": "variable",
+        "currency": "CNY",
+        "currency_name": "人民币"
+      },
+      {
+        "key": "Shanghai",
+        "name": "上海",
+        "category": "travel",
+        "currency": "CNY",
+        "currency_name": "人民币"
+      },
+      {
+        "key": "Taipei",
+        "name": "台北",
+        "category": "travel",
+        "currency": "TWD",
+        "currency_name": "新台币"
+      },
+      {
+        "key": "Bangkok",
+        "name": "曼谷",
+        "category": "travel",
+        "currency": "THB",
+        "currency_name": "泰铢"
+      }
+    ],
+    "_location_names": {
+      "Shenzhen": "深圳",
+      "Hong_Kong": "香港",
+      "Chengdu": "成都",
+      "Shanghai": "上海",
+      "Taipei": "台北",
+      "Bangkok": "曼谷",
+      "Extra": "额外预算"
+    },
+    "_currency_names": {
+      "CNY": "人民币",
+      "HKD": "港币",
+      "USD": "美元",
+      "TWD": "新台币",
+      "THB": "泰铢"
+    }
+  },
+  "subscriptions": {
+    "items": [
+      {
+        "id": "sub-f82e6c2f-788b-426d-906e-1798e479d8f9",
+        "name": "联通话费",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 29.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-7b53cc4d-7bc2-43e7-98fd-6f3c2898056c",
+        "name": "香港每月话费",
+        "currency": "HKD",
+        "cycle": "monthly",
+        "amount": 48.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-0e88e6aa-bf99-4343-b652-499a01c8acd2",
+        "name": "PIA VPN 订阅",
+        "currency": "HKD",
+        "cycle": "yearly",
+        "amount": 393.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-8f6fb83e-b400-4c93-83a5-fb172f397c07",
+        "name": "Spendee Plus 订阅",
+        "currency": "HKD",
+        "cycle": "yearly",
+        "amount": 63.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-b12b9901-f57d-401f-b692-2e87075728f9",
+        "name": "iCloud+ 订阅",
+        "currency": "HKD",
+        "cycle": "monthly",
+        "amount": 8.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-d9906815-b496-4fe4-a196-04059dfcf9c1",
+        "name": "Nomad 流量包",
+        "currency": "USD",
+        "cycle": "monthly",
+        "amount": 10.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": false,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-d54aa703-48c9-4b02-a46a-500c504392b1",
+        "name": "Nomad 流量包",
+        "currency": "USD",
+        "cycle": "monthly",
+        "amount": 22.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": false
+        }
+      },
+      {
+        "id": "sub-cc00cee3-2283-48de-8a66-57bd3cc2d395",
+        "name": "网易云音乐",
+        "currency": "CNY",
+        "cycle": "monthly",
+        "amount": 5.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-c3b9ead6-512b-46f6-8b35-209d51d59797",
+        "name": "ChatGPT Plus 订阅",
+        "currency": "HKD",
+        "cycle": "monthly",
+        "amount": 120.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-1117ebee-34eb-4042-89b8-dfc7f816b5e8",
+        "name": "Starryblu 订阅",
+        "currency": "USD",
+        "cycle": "monthly",
+        "amount": 9.9,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-3db9b82e-1196-48e5-abc4-034581bc14b7",
+        "name": "Google AI Pro 订阅",
+        "currency": "HKD",
+        "cycle": "monthly",
+        "amount": 158.0,
+        "included": true,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      },
+      {
+        "id": "sub-f60db6fe-b1f0-45ef-aebb-c5c207d48bea",
+        "name": "Grok Build Premium 订阅",
+        "currency": "HKD",
+        "cycle": "monthly",
+        "amount": 235.0,
+        "included": false,
+        "includeByDefault": true,
+        "appliesTo": {
+          "Mainland": true,
+          "Overseas": true
+        }
+      }
+    ],
+    "retiredIds": [
+      "sub-31518c24-8724-40cc-82bc-d085e2d056d5",
+      "sub-9d537fde-e3bf-425e-9b88-a4d9f5743a32",
+      "sub-bbfb77ba-1c55-4243-ab18-c040c65ab1b4",
+      "sub-c2d1963a-244b-4e7b-9fcd-bcc07ab3b935",
+      "sub-ca6e9dcc-152a-4d65-8ba2-9fdb95f8d9eb"
+    ]
+  },
+  "result": {
+    "summary": {
+      "计算月份": "2026年12月",
+      "居住区域": "Overseas",
+      "可变费用合计(人民币)": 3965.44,
+      "固定费用合计(人民币)": 483.34,
+      "额外预算合计(人民币)": 0.0,
+      "总预算(人民币)": 4448.78
+    },
+    "daily_details": [
+      {
+        "location": "Hong_Kong",
+        "type": "可变预算",
+        "currency": "HKD",
+        "day_count": 26,
+        "daily_standard_local": 160.0,
+        "variable_cost_local": 4160.0,
+        "variable_cost_rmb": 3540.44
+      },
+      {
+        "location": "Shenzhen",
+        "type": "可变预算",
+        "currency": "CNY",
+        "day_count": 5,
+        "daily_standard_local": 85.0,
+        "variable_cost_local": 425.0,
+        "variable_cost_rmb": 425.0
+      }
+    ],
+    "fixed_details": [
+      {
+        "location": "Overseas",
+        "type": "固定预算",
+        "currency": "CNY",
+        "avg_rate": 1.0,
+        "local_cost": 34.0,
+        "rmb_cost": 34.0
+      },
+      {
+        "location": "Overseas",
+        "type": "固定预算",
+        "currency": "HKD",
+        "avg_rate": 0.8512,
+        "local_cost": 372.0,
+        "rmb_cost": 316.65
+      },
+      {
+        "location": "Overseas",
+        "type": "固定预算",
+        "currency": "USD",
+        "avg_rate": 6.6681,
+        "local_cost": 19.9,
+        "rmb_cost": 132.7
+      }
+    ],
+    "extra_details": [],
+    "warnings": [],
+    "deduped_entries": 0,
+    "rate_source": {
+      "kind": "current_month",
+      "requested_month": "2026-12",
+      "fallback": false
+    },
+    "savedAt": "2026-12-13T04:58:13Z",
+    "region": "Overseas",
+    "includeTravel": false,
+    "budgetModel": "subscription-fixed-monthly-equivalent-v2",
+    "stale": false,
+    "inputRevision": 1796538159105454,
+    "staleReason": null
+  }
+}

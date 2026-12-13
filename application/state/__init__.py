@@ -14,6 +14,7 @@ from .v2 import (
     api_get_months as get_months,
     api_put_global as put_global,
     api_put_month as put_month,
+    api_reset_month_subscriptions as reset_month_subscriptions,
     api_put_selection as put_selection,
     api_list_backups as list_backups,
     api_restore_backup as restore_backup,
@@ -28,7 +29,7 @@ from .v2 import (
 __all__ = [
     "SCHEMA_VERSION", "create_backup", "state_disk_lock", "scan_months", "load_global", "load_month",
     "migrate_v1_to_v2", "save_final_bundle", "save_month_result",
-    "get_months", "get_month", "ensure_month", "put_month", "delete_month",
+    "get_months", "get_month", "ensure_month", "put_month", "reset_month_subscriptions", "delete_month",
     "get_global", "put_global", "put_selection", "clear_all", "list_backups",
     "restore_backup",
 ]

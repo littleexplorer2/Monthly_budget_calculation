@@ -1,99 +1,51 @@
-/* 顶部主分区与预算子页签导航。
- * 只负责可见区域、活动态和进入统计面板时的组合刷新；各功能仍由对应模块实现。
- */
+/* 顶部主分区与预算子页签导航。 */
 (function register(registry) {
   'use strict';
   registry.navigation = Object.freeze({
     dependencies: Object.freeze(["analysis","annual","assets","shared","state"]),
-    create({ analysis: analysisModule, annual: annualModule, assets: assetsModule, shared: sharedModule, state: stateModule }, service = {}) {
+    create({ analysis, annual, assets, shared, state: stateModule }, service = {}) {
       const { state } = stateModule;
       const BUDGET_TABS = Object.freeze(['subscriptions', 'standards', 'itinerary', 'result']);
       const DASHBOARD_TABS = Object.freeze(['analysis', 'assets']);
-
+      const setNav = (sel, pred) => shared.$$(sel).forEach((el) => {
+        const on = pred(el);
+        el.classList.toggle('active', on);
+        el.setAttribute('aria-current', on ? 'page' : 'false');
+      });
       function renderNavigation() {
-        const dashboard = state.activeSection === 'dashboard';
-        sharedModule.$$('.primary-nav-item').forEach((button) => {
-          const active = button.dataset.section === state.activeSection;
-          button.classList.toggle('active', active);
-          button.setAttribute('aria-current', active ? 'page' : 'false');
-        });
-        sharedModule.$$('.section-nav-item').forEach((button) => {
-          const active = !dashboard && button.dataset.tab === state.activeBudgetTab;
-          button.classList.toggle('active', active);
-          button.setAttribute('aria-current', active ? 'page' : 'false');
-        });
-        sharedModule.$$('.dashboard-nav-item').forEach((button) => {
-          const active = dashboard && button.dataset.dashboardTab === state.activeDashboardTab;
-          button.classList.toggle('active', active);
-          button.setAttribute('aria-current', active ? 'page' : 'false');
-        });
-        sharedModule.$$('.tab-panel').forEach((panel) => {
-          const active = dashboard
-            ? panel.id === 'tab-dashboard'
-            : panel.id === `tab-${state.activeBudgetTab}`;
-          panel.classList.toggle('active', active);
-        });
-        sharedModule.$$('.dashboard-block').forEach((panel) => {
-          panel.classList.toggle('active', dashboard && panel.id === `tab-${state.activeDashboardTab}`);
-        });
-        if (document.body && document.body.classList) {
-          document.body.classList.toggle('dashboard-view', dashboard);
-        }
+        const dash = state.activeSection === 'dashboard';
+        setNav('.primary-nav-item', (b) => b.dataset.section === state.activeSection);
+        setNav('.section-nav-item', (b) => !dash && b.dataset.tab === state.activeBudgetTab);
+        setNav('.dashboard-nav-item', (b) => dash && b.dataset.dashboardTab === state.activeDashboardTab);
+        shared.$$('.tab-panel').forEach((p) => p.classList.toggle('active', dash ? p.id === 'tab-dashboard' : p.id === `tab-${state.activeBudgetTab}`));
+        shared.$$('.dashboard-block').forEach((p) => p.classList.toggle('active', dash && p.id === `tab-${state.activeDashboardTab}`));
+        if (document.body?.classList) document.body.classList.toggle('dashboard-view', dash);
       }
-
       function refreshDashboard() {
         if (state.activeSection !== 'dashboard') return;
-        if (state.activeDashboardTab === 'assets') {
-          assetsModule.render();
-        } else {
-          annualModule.renderAnnualBudget();
-          analysisModule.renderAnalysis();
-        }
-        setTimeout(() => {
-          analysisModule.resizeAnalysisChart();
-        }, 60);
+        if (state.activeDashboardTab === 'assets') assets.render();
+        else { annual.renderAnnualBudget(); analysis.renderAnalysis(); }
+        setTimeout(() => analysis.resizeAnalysisChart(), 60);
       }
-
       function openSection(name) {
         state.activeSection = name === 'dashboard' ? 'dashboard' : 'budget';
-        service.renderNavigation();
-        service.refreshDashboard();
+        service.renderNavigation(); service.refreshDashboard();
       }
-
       function openBudgetTab(name) {
         if (!BUDGET_TABS.includes(name)) return false;
-        state.activeSection = 'budget';
-        state.activeBudgetTab = name;
-        service.renderNavigation();
-        return true;
+        state.activeSection = 'budget'; state.activeBudgetTab = name;
+        service.renderNavigation(); return true;
       }
-
       function openDashboardTab(name) {
         if (!DASHBOARD_TABS.includes(name)) return false;
-        state.activeSection = 'dashboard';
-        state.activeDashboardTab = name;
-        service.renderNavigation();
-        service.refreshDashboard();
-        return true;
+        state.activeSection = 'dashboard'; state.activeDashboardTab = name;
+        service.renderNavigation(); service.refreshDashboard(); return true;
       }
-
       function switchTab(name) {
         if (name === 'dashboard') { service.openSection('dashboard'); return true; }
-        if (DASHBOARD_TABS.includes(name)) return service.openDashboardTab(name);
-        return service.openBudgetTab(name);
+        return DASHBOARD_TABS.includes(name) ? service.openDashboardTab(name) : service.openBudgetTab(name);
       }
-
-      Object.assign(service, {
-        BUDGET_TABS,
-        DASHBOARD_TABS,
-        renderNavigation,
-        refreshDashboard,
-        openSection,
-        openBudgetTab,
-        openDashboardTab,
-        switchTab,
-      });
-      return service;
+      return Object.assign(service, { BUDGET_TABS, DASHBOARD_TABS, renderNavigation, refreshDashboard, openSection, openBudgetTab, openDashboardTab, switchTab });
     },
   });
 })(window.BudgetModules || (window.BudgetModules = Object.create(null)));

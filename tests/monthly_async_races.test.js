@@ -113,3 +113,152 @@ test('月度计算期间输入发生变化时，后端 revision CAS 拒绝保存
   assert.equal(saved.options.region, 'Overseas');
   assert.equal(saved.result, null);
 });
+
+test('订阅页恢复按钮接收服务器目录，同时保留响应前在同月编辑的其他字段', async () => {
+  const resetResponse = deferred();
+  const key = '2026-09';
+  const regional = {
+    id: 'regional', name: '海外项目', currency: 'HKD', cycle: 'monthly', amount: 48,
+    included: true, includeByDefault: true, appliesTo: { Mainland: false, Overseas: true },
+  };
+  const state = {
+    version: 1, year: 2026, month: 9,
+    itineraryByMonth: { [key]: { Shenzhen: [{ start: `${key}-01`, end: `${key}-01` }] } },
+    subscriptionsByMonth: { [key]: { items: [{ ...regional, amount: 60, appliesTo: {
+      Mainland: true, Overseas: true,
+    } }] } },
+  };
+  const { app, doc, requests } = createApp({ state, resetSubscriptions: async (request, current) => {
+    assert.deepEqual(request.body, { base_revision: current.revision });
+    await resetResponse.promise;
+    return { ...current, revision: current.revision + 1,
+      subscriptions: { items: [regional], retiredIds: [] } };
+  } });
+  await app.init();
+  const manualStart = doc.querySelector('#cal-manual-start');
+  const manualEnd = doc.querySelector('#cal-manual-end');
+  manualStart.value = `${key}-12`;
+  manualEnd.value = `${key}-17`;
+  const button = doc.querySelector('#btn-reset-subscriptions');
+  assert.equal(button.disabled, false);
+  assert.ok(doc.querySelector('[data-subscription-id="regional"]'));
+  button.click();
+  assert.equal(button.disabled, true);
+  assert.equal(doc.querySelector('#subscription-list').inert, true);
+  await waitFor(() => requests.some((request) => request.url.endsWith('/subscriptions/reset')));
+  app.state.includeTravel = true;
+  app.saveMonthlyState(['options']);
+  resetResponse.resolve();
+  await waitFor(() => !button.disabled);
+
+  const current = app.state.monthsByKey[key];
+  assert.equal(current.options.includeTravel, true);
+  assert.equal(current.itinerary.Shenzhen.length, 1);
+  assert.equal(manualStart.value, `${key}-12`);
+  assert.equal(manualEnd.value, `${key}-17`);
+  assert.equal(app.state.meta.default_subscriptions.length, 0, '按钮不使用浏览器缓存目录');
+  assert.equal(app.state.standards.fixed.Mainland.HKD, 0);
+  assert.equal(app.state.standards.fixed.Overseas.HKD, 48);
+  assert.equal(doc.querySelector('[data-subscription-id="regional"]'), null);
+  assert.equal(doc.querySelector('#subscription-list').inert, false);
+  await app.navigateToMonth(2026, 8);
+  const savedOptions = requests.find((request) => request.url === `/api/months/${key}` && request.method === 'PUT');
+  assert.equal(savedOptions.body.base_revision, current.revision);
+  assert.equal(savedOptions.body.data.options.includeTravel, true);
+  assert.equal(savedOptions.body.data.subscriptions.items[0].amount, 48);
+});
+
+test('恢复默认订阅失败时保留本月项目并重新启用按钮', async () => {
+  const key = '2026-09';
+  const state = { version: 1, year: 2026, month: 9, subscriptionsByMonth: { [key]: { items: [
+    { id: 'monthly', name: '本月项目', currency: 'CNY', cycle: 'monthly', amount: 5,
+      included: true, includeByDefault: false },
+  ] } } };
+  const { app, doc } = createApp({ state, resetSubscriptions: () => ({
+    status: 400, error: { code: 'BAD_REQUEST', message: '尚未保存默认订阅目录' },
+  }) });
+  await app.init();
+  const button = doc.querySelector('#btn-reset-subscriptions');
+  button.click();
+  await waitFor(() => !button.disabled);
+  assert.equal(app.state.monthsByKey[key].subscriptions.items[0].id, 'monthly');
+  assert.match(doc.querySelector('#toast').textContent, /尚未保存默认订阅目录/);
+});
+
+test('恢复发生跨标签冲突时保留行程草稿并核对服务器的新修订', async () => {
+  const key = '2026-09';
+  const state = { version: 1, year: 2026, month: 9,
+    optionsByMonth: { [key]: { region: 'Mainland', includeTravel: false } },
+  };
+  const revisions = [];
+  const { app, doc } = createApp({ state, resetSubscriptions: (request, current) => {
+    revisions.push(request.body.base_revision);
+    if (revisions.length === 1) return { status: 409,
+      error: { code: 'STATE_CONFLICT', message: '核对后再恢复' },
+      month: { ...current, revision: current.revision + 1, options: { ...current.options, includeTravel: true } },
+    };
+    assert.equal(request.body.base_revision, current.revision);
+    return current;
+  } });
+  await app.init();
+  const manualStart = doc.querySelector('#cal-manual-start');
+  manualStart.value = `${key}-15`;
+  const button = doc.querySelector('#btn-reset-subscriptions');
+  button.click();
+  await waitFor(() => !button.disabled);
+  assert.match(doc.querySelector('#toast').textContent, /核对后再恢复/);
+  assert.equal(app.state.includeTravel, true);
+  assert.equal(manualStart.value, `${key}-15`);
+  button.click();
+  await waitFor(() => !button.disabled);
+  assert.deepEqual(revisions, [1, 2]);
+  assert.match(doc.querySelector('#toast').textContent, /已恢复/);
+  assert.equal(manualStart.value, `${key}-15`);
+});
+
+test('按下恢复前先保存刚取消的月订阅，避免取消状态在防抖期间丢失', async () => {
+  const key = '2026-09';
+  const state = { version: 1, year: 2026, month: 9, subscriptionsByMonth: { [key]: { items: [
+    { id: 'monthly', name: '默认项目', currency: 'CNY', cycle: 'monthly', amount: 5,
+      included: true, includeByDefault: true },
+  ] } } };
+  const { app, doc, requests } = createApp({ state, resetSubscriptions: (request, current) => {
+    assert.equal(request.body.base_revision, current.revision);
+    return { ...current, revision: current.revision + 1, subscriptions: {
+      ...current.subscriptions, items: [{ ...current.subscriptions.items[0], amount: 12 }],
+    } };
+  } });
+  await app.init();
+  const cancel = doc.querySelector('input[data-subscription-field="includeByDefault"]');
+  cancel.checked = false;
+  cancel.dispatchEvent({ type: 'change', bubbles: true, target: cancel });
+  const button = doc.querySelector('#btn-reset-subscriptions');
+  const before = requests.length;
+  button.click();
+  await waitFor(() => !button.disabled);
+  assert.deepEqual(requests.slice(before).map(({ method, url }) => [method, url]), [
+    ['PUT', `/api/months/${key}`], ['POST', `/api/months/${key}/subscriptions/reset`],
+  ]);
+  const restored = app.state.monthsByKey[key].subscriptions.items[0];
+  assert.equal(restored.includeByDefault, false);
+  assert.equal(restored.amount, 12);
+});
+
+test('首次添加项目建立空目录月份后即可恢复为空目录', async () => {
+  const { app, doc } = createApp({ state: { version: 1 }, resetSubscriptions: (request, current) => ({
+    ...current, revision: current.revision + 1, subscriptions: { items: [], retiredIds: [] },
+  }) });
+  await app.init();
+  const button = doc.querySelector('#btn-reset-subscriptions');
+  assert.equal(button.disabled, true);
+  app.addSubscription('CNY');
+  const input = doc.querySelector('input[data-subscription-field="name"]');
+  for (let attempt = 0; button.disabled && attempt < 20; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(button.disabled, false);
+  assert.equal(doc.querySelector('input[data-subscription-field="name"]'), input);
+  button.click();
+  await waitFor(() => !button.disabled);
+  assert.equal(doc.querySelector('input[data-subscription-field="name"]'), null);
+});
