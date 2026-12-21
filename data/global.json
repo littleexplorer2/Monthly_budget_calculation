@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "revision": 83,
-  "updatedAt": "2026-12-15T05:34:01Z",
+  "revision": 84,
+  "updatedAt": "2026-12-21T07:19:20Z",
   "selectedMonth": "2026-12",
   "annualBudgetsByYear": {
     "2026": {
@@ -13,7 +13,7 @@
   "annualResultsByYear": {
     "2026": {
       "summary": {
-        "全年预算合计(人民币)": 38587.33
+        "全年预算合计(人民币)": 38586.94
       },
       "details": [
         {
@@ -22,17 +22,17 @@
           "average_rate": 1,
           "cny_amount": 36853.1,
           "observation_count": 1,
-          "first_date": "2026-12-14",
-          "last_date": "2026-12-14"
+          "first_date": "2026-12-20",
+          "last_date": "2026-12-20"
         },
         {
           "currency": "HKD",
           "amount": 2000,
-          "average_rate": 0.8671144000914416,
-          "cny_amount": 1734.23,
-          "observation_count": 247,
+          "average_rate": 0.8669221149497773,
+          "cny_amount": 1733.84,
+          "observation_count": 251,
           "first_date": "2026-01-02",
-          "last_date": "2026-12-14"
+          "last_date": "2026-12-18"
         },
         {
           "currency": "USD",
@@ -46,13 +46,13 @@
       ],
       "year": 2026,
       "start_date": "2026-01-01",
-      "requested_through": "2026-12-14",
-      "observed_through": "2026-12-14",
+      "requested_through": "2026-12-20",
+      "observed_through": "2026-12-18",
       "source": "Yahoo Finance",
       "price_field": "Close",
       "non_trading_days": "excluded",
       "errors": {},
-      "calculatedAt": "2026/12/15 13:34:01"
+      "calculatedAt": "2026/12/21 15:19:20"
     }
   },
   "assetPortfoliosById": {
