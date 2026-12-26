@@ -4,6 +4,7 @@ import datetime as dt
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -97,6 +98,88 @@ class RateProviderTests(unittest.TestCase):
         ticker_factory.assert_called_once_with("HKDCNY=X")
         self.assertEqual(ticker.history.call_args.kwargs["timeout"], 10)
         sleep.assert_called_once_with(1)
+
+    def test_system_proxy_is_resolved_even_when_only_no_proxy_env_is_set(self):
+        with (
+            mock.patch.object(
+                provider.urllib.request, "getproxies_environment",
+                return_value={"no": "localhost,127.0.0.1"},
+            ),
+            mock.patch.object(
+                provider, "_os_system_proxies",
+                return_value=({"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897", "ftp": "http://127.0.0.1:7897"}, False),
+            ),
+        ):
+            self.assertEqual(
+                provider._resolve_system_proxies(),
+                {"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"},
+            )
+
+    def test_explicit_env_proxy_and_bypass_rules_are_respected(self):
+        with (
+            mock.patch.object(
+                provider.urllib.request, "getproxies_environment",
+                return_value={"https": "http://127.0.0.1:8080"},
+            ),
+            mock.patch.object(provider, "_os_system_proxies") as os_proxies,
+        ):
+            self.assertIsNone(provider._resolve_system_proxies())
+            os_proxies.assert_not_called()
+
+        with (
+            mock.patch.object(
+                provider.urllib.request, "getproxies_environment",
+                return_value={"no": "yahoo.com"},
+            ),
+            mock.patch.object(provider, "_os_system_proxies") as os_proxies,
+        ):
+            self.assertEqual(provider._resolve_system_proxies(), {})
+            os_proxies.assert_not_called()
+
+        with (
+            mock.patch.object(provider.urllib.request, "getproxies_environment", return_value={}),
+            mock.patch.object(
+                provider, "_os_system_proxies",
+                return_value=({"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"}, True),
+            ),
+        ):
+            self.assertEqual(provider._resolve_system_proxies(), {})
+
+    def test_socks_only_system_proxy_normalizes_for_curl_cffi(self):
+        self.assertEqual(
+            provider._normalize_system_proxies({"socks": "http://127.0.0.1:7891"}),
+            {"http": "socks5h://127.0.0.1:7891", "https": "socks5h://127.0.0.1:7891"},
+        )
+        self.assertEqual(
+            provider._normalize_system_proxies({"socks": "socks://127.0.0.1:1080"}),
+            {"http": "socks5h://127.0.0.1:1080", "https": "socks5h://127.0.0.1:1080"},
+        )
+
+    def test_configure_yahoo_proxy_tracks_dynamic_changes_without_overwriting_custom_proxy(self):
+        fake_yf = SimpleNamespace(config=SimpleNamespace(network=SimpleNamespace(proxy=None)))
+        proxy_a = {"http": "http://127.0.0.1:7897", "https": "http://127.0.0.1:7897"}
+        proxy_b = {"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"}
+        with mock.patch.object(provider, "_MANAGED_PROXY", None):
+            with mock.patch.object(provider, "_resolve_system_proxies", return_value=proxy_a):
+                self.assertEqual(provider._configure_yahoo_proxy(fake_yf), proxy_a)
+                self.assertEqual(fake_yf.config.network.proxy, proxy_a)
+
+            with mock.patch.object(provider, "_resolve_system_proxies", return_value=proxy_b):
+                self.assertEqual(provider._configure_yahoo_proxy(fake_yf), proxy_b)
+                self.assertEqual(fake_yf.config.network.proxy, proxy_b)
+
+            with mock.patch.object(provider, "_resolve_system_proxies", return_value={}):
+                self.assertIsNone(provider._configure_yahoo_proxy(fake_yf))
+                self.assertEqual(fake_yf.config.network.proxy, {})
+
+            with mock.patch.object(provider, "_resolve_system_proxies", return_value=proxy_a):
+                self.assertEqual(provider._configure_yahoo_proxy(fake_yf), proxy_a)
+                self.assertEqual(fake_yf.config.network.proxy, proxy_a)
+
+            fake_yf.config.network.proxy = "http://custom:9999"
+            with mock.patch.object(provider, "_resolve_system_proxies", return_value=proxy_b):
+                self.assertIsNone(provider._configure_yahoo_proxy(fake_yf))
+                self.assertEqual(fake_yf.config.network.proxy, "http://custom:9999")
 
 
 if __name__ == "__main__":

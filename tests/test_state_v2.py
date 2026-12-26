@@ -259,6 +259,25 @@ class StateV2Tests(unittest.TestCase):
         self.assertEqual(april["standards"]["variable"]["Shenzhen"]["CNY"], 999.0)
         self.assertEqual(april["subscriptions"]["items"][0]["amount"], 88.0)
 
+    def test_new_month_generates_strictly_from_defaults_independent_of_previous_months(self):
+        march, _ = v2.ensure_month("2026-03")
+        mutated = copy.deepcopy(march)
+        mutated["subscriptions"]["items"] = [{
+            **mutated["subscriptions"]["items"][0], "includeByDefault": False, "amount": 999.0,
+        }]
+        mutated["subscriptions"]["retiredIds"] = ["legacy-retired"]
+        v2.save_month("2026-03", mutated, base_revision=march["revision"])
+        march_bytes = (v2.MONTHS_DIR / "2026-03.json").read_bytes()
+
+        april, _ = v2.ensure_month("2026-04")
+        self.assertEqual(
+            [item["id"] for item in april["subscriptions"]["items"]],
+            ["nomad-esim"],
+        )
+        self.assertEqual(april["subscriptions"]["items"][0]["amount"], 8.0)
+        self.assertEqual(april["subscriptions"]["retiredIds"], [])
+        self.assertEqual((v2.MONTHS_DIR / "2026-03.json").read_bytes(), march_bytes)
+
     def test_input_edit_marks_server_result_stale_and_binds_input_revision(self):
         month, _ = v2.ensure_month("2026-03")
         with_result = v2.save_month_result(

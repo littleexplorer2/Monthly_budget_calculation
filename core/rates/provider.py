@@ -10,14 +10,21 @@ import logging
 import os
 from pathlib import Path
 import ssl
+import sys
 import tempfile
+import threading
 import time
+import urllib.request
 
 from .normalization import _normalize_close_rate_frame, _normalize_rate_frame, constant_rate_series
 
 logger = logging.getLogger("budget-web")
 _IS_WINDOWS = os.name == "nt"
 _CA_ENV_NAMES = ("SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE")
+_PROXY_SCHEMES = ("http", "https", "all", "socks", "socks4", "socks4a", "socks5", "socks5h")
+_YAHOO_PROXY_HOST = "query1.finance.yahoo.com"
+_PROXY_LOCK = threading.Lock()
+_MANAGED_PROXY: dict[str, str] | None = None
 
 
 def _selected_ca_source() -> tuple[str | None, Path]:
@@ -98,6 +105,78 @@ def _configure_windows_ca_bundle() -> Path | None:
     return target
 
 
+def _env_proxy_map() -> dict[str, str]:
+    raw = urllib.request.getproxies_environment()
+    return {k.lower(): v.strip() for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+
+
+def _os_system_proxies() -> tuple[dict[str, str], bool]:
+    if _IS_WINDOWS:
+        getter = getattr(urllib.request, "getproxies_registry", None)
+        bypass = getattr(urllib.request, "proxy_bypass_registry", None)
+    elif sys.platform == "darwin":
+        getter = getattr(urllib.request, "getproxies_macosx_sysconf", None)
+        bypass = getattr(urllib.request, "proxy_bypass_macosx_sysconf", None)
+    else:
+        return {}, False
+    try:
+        raw = getter() if callable(getter) else {}
+        is_bypassed = bool(bypass(_YAHOO_PROXY_HOST)) if callable(bypass) else False
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("读取系统代理设置失败：%s", exc)
+        return {}, False
+    return (raw if isinstance(raw, dict) else {}), is_bypassed
+
+
+def _normalize_system_proxies(raw: dict) -> dict[str, str]:
+    normalized = {k.lower(): v.strip() for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+    out: dict[str, str] = {}
+    for scheme in ("http", "https"):
+        if val := normalized.get(scheme):
+            out[scheme] = val if "://" in val else f"http://{val}"
+    if out:
+        return out
+    for key in ("all", "socks5h", "socks5", "socks4a", "socks4", "socks"):
+        if val := normalized.get(key):
+            if "://" not in val:
+                val = f"{'http' if key == 'all' else 'socks5h'}://{val}"
+            elif key == "socks" and (val.startswith("socks://") or val.startswith("http://")):
+                val = "socks5h://" + val.split("://", 1)[1]
+            return {"http": val, "https": val}
+    return {}
+
+
+def _resolve_system_proxies() -> dict[str, str] | None:
+    env_map = _env_proxy_map()
+    if any(k in env_map for k in _PROXY_SCHEMES):
+        return None
+    if "no" in env_map and urllib.request.proxy_bypass_environment(_YAHOO_PROXY_HOST, env_map):
+        return {}
+    raw, bypassed = _os_system_proxies()
+    return {} if bypassed else _normalize_system_proxies(raw)
+
+
+def _configure_yahoo_proxy(yf_mod=None) -> dict[str, str] | None:
+    global _MANAGED_PROXY
+    target = yf_mod if yf_mod is not None else yf._mod
+    network = getattr(getattr(target, "config", None), "network", None)
+    if network is None:
+        return None
+    proxies = _resolve_system_proxies()
+    with _PROXY_LOCK:
+        current = getattr(network, "proxy", None)
+        if proxies:
+            if current is None or current == {} or current == _MANAGED_PROXY:
+                network.proxy = dict(proxies)
+                _MANAGED_PROXY = dict(proxies)
+                return dict(proxies)
+            return None
+        if _MANAGED_PROXY is not None and current == _MANAGED_PROXY:
+            network.proxy = {}
+            _MANAGED_PROXY = None
+        return None
+
+
 class _LazyYFinance:
     _mod = None
 
@@ -105,6 +184,7 @@ class _LazyYFinance:
         if self._mod is None:
             _configure_windows_ca_bundle()
             import yfinance as _yf
+            _configure_yahoo_proxy(_yf)
             self._mod = _yf
         return self._mod
 
@@ -116,6 +196,7 @@ yf = _LazyYFinance()
 
 
 def _download_ticker_rates(ticker, start_date, end_date, normalizer, *, normalizer_kwargs=None):
+    _configure_yahoo_proxy()
     end_str = (datetime.date.fromisoformat(str(end_date)[:10]) + datetime.timedelta(days=1)).isoformat()
     last_error, failures = None, []
     fetchers = (

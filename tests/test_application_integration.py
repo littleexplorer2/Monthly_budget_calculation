@@ -383,15 +383,13 @@ class ApplicationIntegrationTests(unittest.TestCase):
         self.assertTrue(reset["result"]["stale"])
         self.assertEqual(reset["result"]["summary"], calculated["result"]["summary"])
         self.assertEqual(reset["result"]["inputRevision"], calculated["result"]["inputRevision"])
-        restored, cancelled = reset["subscriptions"]["items"]
-        self.assertEqual(restored, {
+        self.assertEqual([item["id"] for item in reset["subscriptions"]["items"]], ["active", "stops-here", "already-retired"])
+        self.assertEqual(reset["subscriptions"]["items"][0], {
             "id": "active", "name": "Latest name", "currency": "HKD", "cycle": "yearly",
             "amount": 120, "included": True, "includeByDefault": True,
             "appliesTo": {"Mainland": False, "Overseas": True},
         })
-        self.assertEqual(cancelled["id"], "stops-here")
-        self.assertFalse(cancelled["includeByDefault"])
-        self.assertEqual(reset["subscriptions"]["retiredIds"], ["already-retired", "local-only"])
+        self.assertEqual(reset["subscriptions"]["retiredIds"], [])
         self.assertEqual([file.read_bytes() for file in untouched_files], untouched_bytes)
         self.assertEqual(self.request("GET", path), reset)
         self.assertEqual(self.request("POST", url, {"base_revision": reset["revision"]}), reset)
@@ -399,7 +397,11 @@ class ApplicationIntegrationTests(unittest.TestCase):
         self.assertEqual(conflict["error"]["code"], "STATE_CONFLICT")
         self.assertEqual(self.request("GET", path), reset)
         next_month = self.request("POST", "/api/months/2025-02/ensure", {})["month"]
-        self.assertEqual([item["id"] for item in next_month["subscriptions"]["items"]], ["active"])
+        self.assertEqual(
+            [item["id"] for item in next_month["subscriptions"]["items"]],
+            ["active", "stops-here", "already-retired"],
+        )
+        self.assertEqual(next_month["subscriptions"]["retiredIds"], [])
 
     def test_reset_refuses_missing_month_and_unsaved_or_broken_catalog(self):
         path = "/api/months/2025-01"

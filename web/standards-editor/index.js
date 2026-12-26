@@ -247,8 +247,66 @@
       function refreshDefaultsAfterServerChange(meta) {
         state.meta = meta;
         const wasOpen = !!state.editingDefaults;
-        state.defaultsDraft = null; state.editingDefaults = false; service.beginDefaultsDraft(); state.editingDefaults = wasOpen;
+        state.defaultsDraft = null; state.editingDefaults = false;
+        if (wasOpen) { service.beginDefaultsDraft(); state.editingDefaults = true; }
         refreshPanels();
+      }
+
+      async function syncDefaultSubscription(item, enabled) {
+        if (!state.meta?.default_standards) return false;
+        if (runtime.defaultsSaveInFlight) {
+          feedbackModule.toast('正在保存默认配置，请稍后再试', 'warn');
+          return false;
+        }
+        const buildPayload = (meta) => {
+          const defs = meta.default_standards || {};
+          const existing = Array.isArray(meta.default_subscriptions) ? deepClone(meta.default_subscriptions) : [];
+          const id = String(item.id);
+          const idx = existing.findIndex((entry) => String(entry.id) === id);
+          if (enabled) {
+            const entry = {
+              id, name: String(item.name || '').trim() || '新订阅',
+              currency: item.currency, cycle: item.cycle === 'yearly' ? 'yearly' : 'monthly',
+              amount: Math.max(0, Number(item.amount) || 0), includeByDefault: true,
+              appliesTo: subscriptionsModule.normalizeAppliesTo(item),
+            };
+            if (idx >= 0) existing[idx] = entry; else existing.push(entry);
+          } else {
+            if (idx < 0) return null;
+            existing[idx] = { ...existing[idx], includeByDefault: false, appliesTo: subscriptionsModule.normalizeAppliesTo(existing[idx]) };
+          }
+          return deepClone({
+            base_revision: meta.defaults_revision,
+            variable: defs.variable || {}, fixed: defs.fixed || {},
+            travel: defs.travel || {}, extra: defs.extra || {},
+            subscriptions: existing,
+            location_names: { Extra: '额外预算', ...(meta.location_names || {}) },
+            currency_names: { ...(meta.currency_names || {}) },
+          });
+        };
+        runtime.defaultsSaveInFlight = true;
+        try {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const payload = buildPayload(state.meta);
+            if (!payload) return true;
+            try {
+              service.refreshDefaultsAfterServerChange(await apiModule.api('/api/defaults', { method: 'POST', body: payload }));
+              return true;
+            } catch (err) {
+              if (err.code === 'DEFAULTS_CONFLICT' && attempt === 0) {
+                state.meta = await apiModule.api('/api/meta', { timeout: 15000 });
+                continue;
+              }
+              throw err;
+            }
+          }
+          return false;
+        } catch (err) {
+          feedbackModule.toast(`同步默认订阅失败：${err.message}`, 'error');
+          return false;
+        } finally {
+          runtime.defaultsSaveInFlight = false;
+        }
       }
 
       async function saveDefaultStandardsToServer() {
@@ -306,7 +364,7 @@
         openDefaultsModal, closeDefaultsModal, requestCloseDefaultsModal, syncStandardsModeUI,
         updateDefaultsHint, openAddStandard, closeAddStandard, confirmAddStandard, uniqueLocationKey,
         confirmAddDefaultStandard, deleteCustomDefaultStandard, deleteCustomStandard, snapshotLocationNames,
-        snapshotCurrencyNames, refreshDefaultsAfterServerChange, saveDefaultStandardsToServer,
+        snapshotCurrencyNames, refreshDefaultsAfterServerChange, syncDefaultSubscription, saveDefaultStandardsToServer,
         snapshotDraftLocationNames, snapshotDraftCurrencyNames, restoreFactoryDefaults, resetMonthToDefaults,
       });
     },

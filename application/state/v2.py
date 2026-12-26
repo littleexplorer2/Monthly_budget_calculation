@@ -377,32 +377,12 @@ def _month_item_from_default(item: dict) -> dict:
     }
 
 
-def _subscriptions_for_new_month(month: str, existing: dict[str, dict], defaults: dict | None = None) -> dict:
-    prev_key = max((k for k in existing if k < month), default=None)
-    prev = existing[prev_key]["subscriptions"] if prev_key else None
+def _subscriptions_for_new_month(month: str, existing: dict[str, dict] | None = None, defaults: dict | None = None) -> dict:
+    del existing  # 新建月份完全按默认订阅目录生成，不依赖已生成月份
     defaults = defaults or app_defaults.default_standards_snapshot()
-    catalog = defaults["subscriptions"] if defaults["subscriptions_configured"] else None
-    retired = {str(x) for x in ((prev or {}).get("retiredIds") or [])}
-    inherited: list[dict] = []
-    if catalog is not None:
-        by_id, inh_ids = {str(x["id"]): x for x in catalog}, set()
-        for old in (prev or {}).get("items") or []:
-            iid, d = str(old["id"]), by_id.get(str(old["id"]))
-            if iid in retired or not old.get("includeByDefault") or not d or not d.get("includeByDefault"):
-                retired.add(iid)
-            else:
-                inherited.append(_month_item_from_default(d))
-                inh_ids.add(iid)
-        for d in catalog:
-            if d.get("includeByDefault") and str(d["id"]) not in inh_ids and str(d["id"]) not in retired:
-                inherited.append(_month_item_from_default(d))
-    else:
-        for old in (prev or {}).get("items") or []:
-            if str(old["id"]) in retired or not old.get("includeByDefault"):
-                retired.add(str(old["id"]))
-            else:
-                inherited.append({**_clone(old), "included": True, "includeByDefault": True})
-    return normalize_subscriptions({"items": inherited, "retiredIds": sorted(retired)}, month)
+    catalog = defaults["subscriptions"] if defaults["subscriptions_configured"] else []
+    inherited = [_month_item_from_default(d) for d in catalog if d.get("includeByDefault")]
+    return normalize_subscriptions({"items": inherited, "retiredIds": []}, month)
 
 
 def ensure_month(month: str, *, expected_defaults_revision: str | None = None) -> tuple[dict, bool]:
@@ -482,18 +462,8 @@ def reset_month_subscriptions(month: str, *, base_revision: int) -> dict:
             defaults = app_defaults.default_standards_snapshot()
             _fail(bool(defaults["load_error"]), "默认配置已损坏，请先恢复或修复默认配置")
             _fail(not defaults["subscriptions_configured"], "尚未保存默认订阅目录，请先在「默认预算标准」保存配置")
-            snap = current["subscriptions"]
-            retired = set(snap["retiredIds"])
-            cancelled = {it["id"] for it in snap["items"] if not it["includeByDefault"]}
-            items = []
-            for d in defaults["subscriptions"]:
-                if d["includeByDefault"] and d["id"] not in retired:
-                    it = _month_item_from_default(d)
-                    if it["id"] in cancelled:
-                        it["includeByDefault"] = False
-                        cancelled.remove(it["id"])
-                    items.append(it)
-            return save_month(month, {**current, "subscriptions": {"items": items, "retiredIds": sorted(retired | cancelled)}}, base_revision=base_revision)
+            items = [_month_item_from_default(d) for d in defaults["subscriptions"] if d["includeByDefault"]]
+            return save_month(month, {**current, "subscriptions": {"items": items, "retiredIds": []}}, base_revision=base_revision)
 
 
 def save_month_result(month: str, result: dict, *, base_revision: int) -> dict:

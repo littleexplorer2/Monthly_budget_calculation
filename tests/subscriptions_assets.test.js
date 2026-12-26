@@ -104,7 +104,7 @@ test('订阅名称与金额在输入时进入保存队列，不依赖失焦或 c
   assert.equal(saved.amount, 2400);
 });
 
-test('新月份按计入默认继承订阅，但修改目标月不反写过去月份', async () => {
+test('新月份完全按默认订阅目录生成，且修改目标月不反写过去月份', async () => {
   const meta = defaultMetaFixture();
   meta.default_subscriptions_configured = true;
   meta.default_subscriptions = [
@@ -126,7 +126,7 @@ test('新月份按计入默认继承订阅，但修改目标月不反写过去�
   assert.deepEqual(JSON.parse(JSON.stringify(october.items.map((item) => [item.id, item.included]))), [
     ['keep', true],
   ]);
-  assert.deepEqual(JSON.parse(JSON.stringify(october.retiredIds)), ['skip']);
+  assert.deepEqual(JSON.parse(JSON.stringify(october.retiredIds)), []);
 
   const keep = doc.querySelector('[data-subscription-id="keep"] input[data-subscription-field="included"]');
   keep.checked = false;
@@ -139,7 +139,7 @@ test('新月份按计入默认继承订阅，但修改目标月不反写过去�
     '修改十月不能改变九月的其它项目');
 });
 
-test('首次启用默认订阅目录时把旧月份项目迁入弹窗草稿', async () => {
+test('首次启用默认订阅目录时把旧月份项目迁入弹窗草稿，未保存前新月份不隐式继承旧月份', async () => {
   const meta = defaultMetaFixture();
   meta.default_subscriptions_configured = false;
   meta.default_subscriptions = [];
@@ -167,80 +167,76 @@ test('首次启用默认订阅目录时把旧月份项目迁入弹窗草稿', as
     '隐藏的非默认项目仍留在草稿中，保存时不会误改历史快照');
 
   assert.equal(await app.navigateToMonth(2026, 10), true);
-  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-10').subscriptions.items.map((item) => (
-    [item.id, item.included]
-  )))), [['keep', true]], '未计入默认的项目应从新月份消失');
-  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-10').subscriptions.retiredIds)), ['skip']);
+  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-10').subscriptions.items)), [],
+    '默认目录尚未保存时，新月份不应隐式继承上一月份的订阅');
+  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-10').subscriptions.retiredIds)), []);
 });
 
-test('本月条目把计入默认与计入当月预算拆开，两个状态互不代替', async () => {
+test('新增订阅并勾选计入默认会同步到默认预算标准，仅影响之后新建的月份而不改写已有月份', async () => {
   const meta = defaultMetaFixture();
   meta.default_subscriptions_configured = true;
   meta.default_subscriptions = [
     { id: 'keep', name: '保留项目', currency: 'USD', cycle: 'monthly', amount: 20, includeByDefault: true },
-    { id: 'skip', name: '暂不计入', currency: 'HKD', cycle: 'yearly', amount: 600, includeByDefault: false },
   ];
   const state = defaultStateFixture();
-  state.subscriptionsByMonth['2026-09'] = {
-    items: [
-      subscription('keep', { amount: 10, included: false, includeByDefault: false }),
-      subscription('skip', { included: true, includeByDefault: true }),
-    ],
+  state.subscriptionsByMonth['2026-08'] = {
+    items: [subscription('keep', { name: '保留项目', amount: 8 })],
   };
-  const { doc, app } = createApp({ meta, state });
+  state.subscriptionsByMonth['2026-09'] = {
+    items: [subscription('keep', { name: '保留项目', amount: 10, included: false, includeByDefault: true })],
+  };
+  state.subscriptionsByMonth['2026-10'] = {
+    items: [subscription('keep', { name: '保留项目', amount: 12 })],
+  };
+  const { doc, app, requests } = createApp({ meta, state });
   await app.init();
 
-  const row = doc.querySelector('[data-subscription-id="keep"]');
-  const includeByDefault = row.querySelector('input[data-subscription-field="includeByDefault"]');
-  const included = row.querySelector('input[data-subscription-field="included"]');
-  assert.ok(includeByDefault && included, '每张本月订阅卡必须同时提供两个独立勾选框');
-  assert.match(row.textContent, /计入默认/);
-  assert.match(row.textContent, /计入当月预算/);
-  assert.equal(includeByDefault.checked, false);
-  assert.equal(included.checked, false);
+  const cnyAdd = doc.querySelector('[data-subscription-currency="CNY"] [data-action="add-subscription"]');
+  cnyAdd.click();
+  const created = monthEntity(app, '2026-09').subscriptions.items.at(-1);
+  assert.equal(created.includeByDefault, false, '当月新增订阅初始不计入默认，避免空草稿误写入默认目录');
+  assert.equal(created.included, true);
 
-  included.checked = true;
-  included.dispatchEvent({ type: 'change', bubbles: true, target: included });
-  assert.equal(monthEntity(app).subscriptions.items[0].included, true);
-  assert.equal(monthEntity(app).subscriptions.items[0].includeByDefault, false,
-    '计入当月预算不得改写下月默认状态');
+  const row = doc.querySelector(`[data-subscription-id="${created.id}"]`);
+  const nameInput = row.querySelector('input[data-subscription-field="name"]');
+  nameInput.value = '机场订阅';
+  nameInput.dispatchEvent({ type: 'input', bubbles: true, target: nameInput });
+  const amountInput = row.querySelector('input[data-subscription-field="amount"]');
+  amountInput.value = '15';
+  amountInput.dispatchEvent({ type: 'input', bubbles: true, target: amountInput });
 
-  const rerenderedDefault = doc.querySelector(
-    '[data-subscription-id="keep"] input[data-subscription-field="includeByDefault"]',
-  );
-  rerenderedDefault.checked = true;
-  rerenderedDefault.dispatchEvent({ type: 'change', bubbles: true, target: rerenderedDefault });
-  assert.equal(monthEntity(app).subscriptions.items[0].included, true);
-  assert.equal(monthEntity(app).subscriptions.items[0].includeByDefault, true,
-    '计入默认不得取消当前月预算勾选');
+  const defaultToggle = row.querySelector('input[data-subscription-field="includeByDefault"]');
+  defaultToggle.checked = true;
+  defaultToggle.dispatchEvent({ type: 'change', bubbles: true, target: defaultToggle });
+  await wait(20);
+
+  assert.equal(requests.some((r) => r.url === '/api/defaults' && r.method === 'POST'), true,
+    '勾选计入默认必须同步保存到默认配置');
+  assert.equal(monthEntity(app, '2026-08').subscriptions.items.length, 1, '过去月份不受影响');
+  assert.equal(monthEntity(app, '2026-10').subscriptions.items.length, 1, '已生成的后续月份不受影响');
 
   doc.querySelector('#btn-defaults-modal').click();
-  const defaultCheckbox = doc.querySelector(
-    '[data-default-subscription-id="keep"] input[data-default-subscription-field="includeByDefault"]',
-  );
-  assert.ok(defaultCheckbox, '默认勾选框应位于默认配置弹窗的订阅管理部分');
-  assert.ok(doc.querySelector('.defaults-budget-section'));
-  assert.ok(doc.querySelector('.defaults-subscriptions-section'));
-  const defaultsBudget = doc.querySelector('.defaults-budget-section');
-  assert.doesNotMatch(defaultsBudget.textContent,
-    /维护各地点的每日固定预算与旅居标准|各地点 \/ 币种每日固定预算|原可变预算|每日预算 × 旅游天数/);
-  const addSettlement = defaultsBudget.querySelector('[data-action="add-std"][data-cat="variable"]');
-  assert.ok(addSettlement.closest('.defaults-section-head'), '新建定居地点按钮应与主标题位于同一行');
+  const syncedRow = doc.querySelector(`[data-default-subscription-id="${created.id}"]`);
+  assert.ok(syncedRow, '勾选计入默认的新增订阅必须立即显示在默认预算标准的订阅项目管理中');
+  assert.equal(syncedRow.querySelector('input[data-default-subscription-field="name"]').value, '机场订阅');
+  assert.equal(syncedRow.querySelector('input[data-default-subscription-field="amount"]').value, '15');
 
-  assert.equal(await app.navigateToMonth(2026, 10), true);
-  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-10').subscriptions.items.map((item) => (
-    [item.id, item.name, item.amount, item.included]
-  )))), [
+  // 之后修改当月该项金额只影响当月，不改写默认目录
+  amountInput.value = '25';
+  amountInput.dispatchEvent({ type: 'input', bubbles: true, target: amountInput });
+  assert.equal(app.state.meta.default_subscriptions.find((item) => item.id === created.id).amount, 15);
+
+  assert.equal(await app.navigateToMonth(2026, 11), true);
+  const nov = monthEntity(app, '2026-11').subscriptions;
+  assert.deepEqual(JSON.parse(JSON.stringify(nov.items.map((item) => [item.id, item.name, item.amount, item.included]))), [
     ['keep', '保留项目', 20, true],
+    [created.id, '机场订阅', 15, true],
   ]);
-  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-10').subscriptions.retiredIds)), ['skip']);
-  assert.equal(monthEntity(app).subscriptions.items[0].included, true,
-    '创建十月不能回写九月已经单独勾选的当月状态');
-  assert.equal(monthEntity(app).subscriptions.items[0].amount, 10,
-    '九月单独金额必须保留，十月应重新使用默认目录中的 20');
+  assert.deepEqual(JSON.parse(JSON.stringify(nov.retiredIds)), []);
+  assert.equal(monthEntity(app, '2026-09').subscriptions.items.find((i) => i.id === created.id).amount, 25);
 });
 
-test('永久取消只清理后续月份并用墓碑阻止默认目录重新加入，过去月份保持原样', async () => {
+test('取消计入默认同步移除默认目录项，不改写任何已生成月份，仅影响之后新建月份', async () => {
   const meta = defaultMetaFixture();
   meta.default_subscriptions_configured = true;
   meta.default_subscriptions = [
@@ -267,26 +263,50 @@ test('永久取消只清理后续月份并用墓碑阻止默认目录重新加�
   );
   checkbox.checked = false;
   checkbox.dispatchEvent({ type: 'change', bubbles: true, target: checkbox });
+  await wait(20);
 
   assert.equal(monthEntity(app, '2026-08').subscriptions.items[0].amount, 8);
-  assert.equal(monthEntity(app).subscriptions.items[0].amount, 9);
-  assert.equal(monthEntity(app).subscriptions.items[0].includeByDefault, false);
-  for (const month of ['2026-10', '2026-11']) {
-    assert.equal(monthEntity(app, month).subscriptions.items.length, 0, `${month} 不应再保留已取消项目`);
-    assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, month).subscriptions.retiredIds)), ['cancelled']);
-  }
-
-  assert.equal(await app.navigateToMonth(2026, 12), true);
-  assert.equal(monthEntity(app, '2026-12').subscriptions.items.length, 0,
-    '默认目录仍有同 ID 项目时，取消墓碑也必须阻止十二月重新加入');
-  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-12').subscriptions.retiredIds)), ['cancelled']);
+  assert.equal(monthEntity(app, '2026-09').subscriptions.items[0].amount, 9);
+  assert.equal(monthEntity(app, '2026-09').subscriptions.items[0].includeByDefault, false);
+  assert.equal(monthEntity(app, '2026-10').subscriptions.items[0].amount, 10, '已存在的后续月份保持原样');
+  assert.equal(monthEntity(app, '2026-11').subscriptions.items[0].amount, 11, '已存在的后续月份保持原样');
 
   doc.querySelector('#btn-defaults-modal').click();
   assert.equal(doc.querySelector('[data-default-subscription-id="cancelled"]'), null,
-    '永久取消的项目不应再显示在默认预算标准中');
+    '取消计入默认后不再显示在默认预算标准中');
+
+  assert.equal(await app.navigateToMonth(2026, 12), true);
+  assert.equal(monthEntity(app, '2026-12').subscriptions.items.length, 0,
+    '之后新建的月份不再包含已从默认目录取消的项目');
+  assert.deepEqual(JSON.parse(JSON.stringify(monthEntity(app, '2026-12').subscriptions.retiredIds)), []);
 });
 
-test('已从默认目录移除的幽灵订阅不会继续传播到新月份', async () => {
+test('同步默认订阅失败时回滚当月卡片的计入默认状态', async () => {
+  const meta = defaultMetaFixture();
+  meta.default_subscriptions_configured = true;
+  meta.default_subscriptions = [];
+  const state = defaultStateFixture();
+  state.subscriptionsByMonth['2026-09'] = {
+    items: [subscription('local', { name: '新项目', includeByDefault: false })],
+  };
+  const { doc, app } = createApp({ meta, state, defaultsFailure: { status: 500 } });
+  await app.init();
+
+  const checkbox = doc.querySelector(
+    '[data-subscription-id="local"] input[data-subscription-field="includeByDefault"]',
+  );
+  checkbox.checked = true;
+  checkbox.dispatchEvent({ type: 'change', bubbles: true, target: checkbox });
+  await wait(20);
+
+  assert.equal(monthEntity(app, '2026-09').subscriptions.items[0].includeByDefault, false);
+  assert.equal(
+    doc.querySelector('[data-subscription-id="local"] input[data-subscription-field="includeByDefault"]').checked,
+    false,
+  );
+});
+
+test('已从默认目录移除的旧月份项目不会传播到新月份', async () => {
   const meta = defaultMetaFixture();
   meta.default_subscriptions_configured = true;
   meta.default_subscriptions = [
@@ -303,7 +323,7 @@ test('已从默认目录移除的幽灵订阅不会继续传播到新月份', as
   assert.equal(await app.navigateToMonth(2026, 10), true);
   const october = monthEntity(app, '2026-10').subscriptions;
   assert.deepEqual(JSON.parse(JSON.stringify(october.items.map((item) => item.id))), ['active']);
-  assert.deepEqual(JSON.parse(JSON.stringify(october.retiredIds)), ['ghost']);
+  assert.deepEqual(JSON.parse(JSON.stringify(october.retiredIds)), []);
 });
 
 test('三种币种各自新增本月订阅，卡片内不提供改币种下拉框', async () => {

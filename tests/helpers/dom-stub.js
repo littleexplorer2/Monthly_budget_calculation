@@ -596,7 +596,39 @@ function createApp(options = {}) {
           json: async () => failure.body || { error: { code: 'state_write_failed', message: '测试：状态写入失败' } },
         };
       };
-      if (u.includes('/api/meta')) return send(meta);
+      if (u.includes('/api/meta')) return send(cloneJson(meta));
+      if (u === '/api/defaults' && request.method === 'POST') {
+        if (options.defaultsFailure) {
+          const failure = typeof options.defaultsFailure === 'function'
+            ? await options.defaultsFailure(request)
+            : options.defaultsFailure;
+          return {
+            ok: false,
+            status: Number(failure?.status) || 500,
+            json: async () => failure?.body || { error: { code: 'defaults_save_failed', message: '测试：保存默认配置失败' } },
+          };
+        }
+        if (request.body.base_revision && request.body.base_revision !== meta.defaults_revision) {
+          return {
+            ok: false,
+            status: 409,
+            json: async () => ({ error: { code: 'DEFAULTS_CONFLICT', message: '默认配置版本冲突' } }),
+          };
+        }
+        meta.default_standards = {
+          variable: cloneJson(request.body.variable || meta.default_standards.variable),
+          fixed: cloneJson(request.body.fixed || meta.default_standards.fixed),
+          travel: cloneJson(request.body.travel || meta.default_standards.travel),
+          extra: cloneJson(request.body.extra || meta.default_standards.extra),
+        };
+        meta.default_subscriptions = cloneJson(request.body.subscriptions || []);
+        meta.default_subscriptions_configured = true;
+        meta.defaults_customized = true;
+        if (request.body.location_names) meta.location_names = cloneJson(request.body.location_names);
+        if (request.body.currency_names) meta.currency_names = cloneJson(request.body.currency_names);
+        meta.defaults_revision = String(Number(meta.defaults_revision.slice(0, 1) || 0) + 1).repeat(64).slice(0, 64);
+        return send(cloneJson(meta));
+      }
       if (u === '/api/months' && request.method === 'GET') {
         return send({ schemaVersion: 2, months: cloneJson(serverMonths) });
       }
@@ -607,13 +639,8 @@ function createApp(options = {}) {
         if (action === 'ensure' && request.method === 'POST') {
           const created = !serverMonths[key];
           if (created) {
-            const previousKey = Object.keys(serverMonths).filter((item) => item < key).sort().at(-1);
-            const previous = previousKey ? serverMonths[previousKey].subscriptions : null;
-            const previousItems = cloneJson((previous && previous.items) || []);
-            const retired = new Set(cloneJson((previous && previous.retiredIds) || []));
             const configured = meta.default_subscriptions_configured === true;
-            const catalog = configured ? cloneJson(meta.default_subscriptions || []) : null;
-            const inherited = [];
+            const catalog = configured ? cloneJson(meta.default_subscriptions || []) : [];
             const normalizeRegions = (item) => cloneJson(item.appliesTo
               || { Mainland: true, Overseas: true });
             const fromDefault = (item) => ({
@@ -622,38 +649,7 @@ function createApp(options = {}) {
               includeByDefault: true,
               appliesTo: normalizeRegions(item),
             });
-            if (catalog !== null) {
-              const byId = new Map(catalog.map((item) => [String(item.id), item]));
-              const inheritedIds = new Set();
-              for (const old of previousItems) {
-                const id = String(old.id);
-                const item = byId.get(id);
-                if (retired.has(id) || !old.includeByDefault || !item || !item.includeByDefault) {
-                  retired.add(id);
-                  continue;
-                }
-                inherited.push(fromDefault(item));
-                inheritedIds.add(id);
-              }
-              for (const item of catalog) {
-                const id = String(item.id);
-                if (item.includeByDefault && !inheritedIds.has(id) && !retired.has(id)) {
-                  inherited.push(fromDefault(item));
-                }
-              }
-            } else {
-              for (const old of previousItems) {
-                const id = String(old.id);
-                if (retired.has(id) || !old.includeByDefault) {
-                  retired.add(id);
-                  continue;
-                }
-                inherited.push({
-                  ...cloneJson(old), included: true, includeByDefault: true,
-                  appliesTo: normalizeRegions(old),
-                });
-              }
-            }
+            const inherited = catalog.filter((item) => item.includeByDefault).map(fromDefault);
             serverMonths[key] = {
               schemaVersion: 2, month: key, revision: 1, updatedAt: new Date().toISOString(),
               createdAt: new Date().toISOString(),
@@ -671,7 +667,7 @@ function createApp(options = {}) {
                 _location_names: cloneJson(meta.location_names || {}),
                 _currency_names: cloneJson(meta.currency_names || {}),
               },
-              subscriptions: { items: inherited, retiredIds: Array.from(retired).sort() },
+              subscriptions: { items: inherited, retiredIds: [] },
               result: null,
             };
           }

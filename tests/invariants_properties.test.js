@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createApp } = require('./helpers/dom-stub.js');
 
-test('OPEN-01: deleting a permanently-cancelled subscription records retiredIds tombstone', async () => {
+test('OPEN-01: deleting a subscription only removes it from the current month without touching defaults', async () => {
   const { doc, app } = createApp({
     state: {
       version: 1, year: 2026, month: 6,
@@ -13,6 +13,13 @@ test('OPEN-01: deleting a permanently-cancelled subscription records retiredIds 
           items: [{
             id: 'sub-cancelled', name: 'Old Plan', currency: 'USD', cycle: 'monthly', amount: 15,
             included: true, includeByDefault: false, appliesTo: { Mainland: true, Overseas: true },
+          }],
+          retiredIds: [],
+        },
+        '2026-07': {
+          items: [{
+            id: 'sub-cancelled', name: 'Old Plan', currency: 'USD', cycle: 'monthly', amount: 15,
+            included: true, includeByDefault: true, appliesTo: { Mainland: true, Overseas: true },
           }],
           retiredIds: [],
         },
@@ -25,7 +32,7 @@ test('OPEN-01: deleting a permanently-cancelled subscription records retiredIds 
   delBtn.click();
   const snap = app.state.monthsByKey['2026-06'].subscriptions;
   assert.equal(snap.items.length, 0);
-  assert.ok(snap.retiredIds.includes('sub-cancelled'), 'tombstone prevents resurrection in later months');
+  assert.equal(app.state.monthsByKey['2026-07'].subscriptions.items.length, 1, '删除当月订阅不得影响其它已生成月份');
 });
 
 test('BUG-NEW-03: markCurrentResultStale updates #result-warnings immediately without switching tabs', async () => {

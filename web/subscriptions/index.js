@@ -2,8 +2,8 @@
 (function register(registry) {
   'use strict';
   registry.subscriptions = Object.freeze({
-    dependencies: Object.freeze(["feedback","persistence","shared","standards","standardsView","state"]),
-    create({ feedback: feedbackModule, persistence: persistenceModule, shared: sharedModule, standards: standardsModule, standardsView: standardsViewModule, state: stateModule }, service = {}) {
+    dependencies: Object.freeze(["feedback","persistence","shared","standards","standardsEditor","standardsView","state"]),
+    create({ feedback: feedbackModule, persistence: persistenceModule, shared: sharedModule, standards: standardsModule, standardsEditor: standardsEditorModule, standardsView: standardsViewModule, state: stateModule }, service = {}) {
       const { state } = stateModule;
       const { esc, opt, fmtMoney, EXTRA_CURRENCIES } = sharedModule;
       let resetting = false;
@@ -68,25 +68,6 @@
       const monthSnapshot = (key = service.monthKey()) => { const s = state.monthsByKey?.[key]?.subscriptions; return s && Array.isArray(s.items) ? s : { items: [], retiredIds: [] }; };
       const editableSnapshot = () => persistenceModule.ensureLocalMonthDraft(service.monthKey()).subscriptions;
 
-      function updateFutureLifecycle(id, sourceKey, activeItem = null) {
-        const itemId = String(id), map = state.monthsByKey || {};
-        const catalogItem = (Array.isArray(state.meta?.default_subscriptions) ? state.meta.default_subscriptions : []).find((i) => String(i.id) === itemId);
-        for (const key of Object.keys(map).filter((k) => k > sourceKey).sort()) {
-          const snap = map[key]?.subscriptions;
-          if (!snap || !Array.isArray(snap.items)) continue;
-          const retired = new Set(Array.isArray(snap.retiredIds) ? snap.retiredIds.map(String) : []);
-          if (!activeItem) { snap.items = snap.items.filter((i) => String(i.id) !== itemId); retired.add(itemId); }
-          else {
-            retired.delete(itemId);
-            const future = snap.items.find((i) => String(i.id) === itemId);
-            if (!future) snap.items.push(service.monthItemFromDefault({ ...(catalogItem || activeItem), includeByDefault: true }));
-            else future.includeByDefault = true;
-          }
-          snap.retiredIds = [...retired];
-          persistenceModule.markMonthDirty('subscriptions', key);
-        }
-      }
-
       function totals(snapshot = service.monthSnapshot(), region = state.region) {
         const out = { CNY: 0, HKD: 0, USD: 0 };
         for (const item of snapshot.items || []) {
@@ -109,7 +90,7 @@
 
       const itemHtml = (item) => `<div class="subscription-row" data-subscription-id="${esc(item.id)}">
         <div class="subscription-row-primary"><div class="subscription-toggle-group">
-          <label class="subscription-toggle" title="取消后保留本月与更早月份，并从后续月份移除"><input type="checkbox" data-subscription-field="includeByDefault"${item.includeByDefault ? ' checked' : ''}><span>计入默认</span></label>
+          <label class="subscription-toggle" title="勾选后同步加入默认订阅标准，取消后从默认移除；只影响之后新建的月份，不改动已生成月份"><input type="checkbox" data-subscription-field="includeByDefault"${item.includeByDefault ? ' checked' : ''}><span>计入默认</span></label>
           <label class="subscription-toggle" title="只决定该项目是否计入当前月份固定预算"><input type="checkbox" data-subscription-field="included"${item.included ? ' checked' : ''}><span>计入当月预算</span></label>
         </div><label class="field-stack subscription-name"><span>名称</span><input type="text" maxlength="120" data-subscription-field="name" value="${esc(item.name)}" aria-label="订阅名称"></label>
         <button type="button" class="icon-delete" data-action="delete-subscription" title="删除本月订阅项目" aria-label="删除订阅项目">✕</button></div>
@@ -141,11 +122,7 @@
 
       function visibleDefaultDraftItems() {
         const draft = Array.isArray(state.defaultsDraft?.subscriptions) ? state.defaultsDraft.subscriptions : [];
-        const latest = Object.entries(state.monthsByKey || {}).filter(([, e]) => Array.isArray(e?.subscriptions?.items)).sort(([a], [b]) => a.localeCompare(b)).at(-1);
-        if (!latest) return service.sortDefaultDraftItems(draft.filter((i) => i.includeByDefault === true));
-        const snap = latest[1].subscriptions, byId = new Map(snap.items.map((i) => [String(i.id), i]));
-        const retired = new Set(Array.isArray(snap.retiredIds) ? snap.retiredIds.map(String) : []);
-        return service.sortDefaultDraftItems(draft.filter((i) => i.includeByDefault && !retired.has(String(i.id)) && (!byId.get(String(i.id)) || byId.get(String(i.id)).includeByDefault === true)));
+        return service.sortDefaultDraftItems(draft.filter((i) => i.includeByDefault === true));
       }
 
       function defaultDiffCount(left, right) {
@@ -257,7 +234,7 @@
       }
 
       function addItem(rawCurrency = 'CNY') {
-        const item = { id: service.createId(), name: '新订阅', currency: EXTRA_CURRENCIES.includes(rawCurrency) ? rawCurrency : 'CNY', cycle: 'monthly', amount: 0, included: true, includeByDefault: !service.defaultCatalogConfigured(), appliesTo: { Mainland: true, Overseas: true } };
+        const item = { id: service.createId(), name: '新订阅', currency: EXTRA_CURRENCIES.includes(rawCurrency) ? rawCurrency : 'CNY', cycle: 'monthly', amount: 0, included: true, includeByDefault: false, appliesTo: { Mainland: true, Overseas: true } };
         service.editableSnapshot().items.push(item); service.commit();
         focusName(`[data-subscription-id="${item.id}"] input[data-subscription-field="name"]`);
       }
@@ -265,9 +242,8 @@
       function deleteItem(id) {
         const snap = service.editableSnapshot(), idx = snap.items.findIndex((i) => i.id === id);
         if (idx < 0 || !window.confirm(`只删除 ${service.monthKey()} 的订阅项目“${snap.items[idx].name}”？`)) return false;
-        const [removed] = snap.items.splice(idx, 1);
-        if (removed?.includeByDefault === false) snap.retiredIds = [...new Set([...(Array.isArray(snap.retiredIds) ? snap.retiredIds.map(String) : []), String(removed.id)])];
-        service.commit('已删除本月订阅项目；其它月份未改变');
+        snap.items.splice(idx, 1);
+        service.commit('已删除本月订阅项目；其它月份与默认标准未改变');
         return true;
       }
 
@@ -275,16 +251,32 @@
         const row = el?.closest('.subscription-row'), field = el?.dataset.subscriptionField;
         const item = row && field && service.editableSnapshot().items.find((i) => i.id === row.dataset.subscriptionId);
         if (!item) return false;
-        let msg = null;
         if (field === 'included') item.included = !!el.checked;
         else if (field === 'includeByDefault') {
           const enabled = !!el.checked;
-          if (!enabled && item.includeByDefault && !window.confirm(`永久取消订阅“${item.name}”？本月与更早月份会保留，${service.monthKey()} 之后已有和新建的月份都会移除该项目。`)) { el.checked = true; return false; }
+          if (!enabled && item.includeByDefault && !window.confirm(`从默认订阅标准中取消“${item.name}”？已生成的月份（含本月）均保持不变，之后新建的月份将不再默认包含该项目。`)) { el.checked = true; return false; }
+          const prev = item.includeByDefault, targetId = item.id, targetMonth = service.monthKey();
           item.includeByDefault = enabled;
-          service.updateFutureLifecycle(item.id, service.monthKey(), enabled ? item : null);
-          msg = enabled ? '已恢复为默认订阅，并同步到后续已有月份' : '已永久取消默认订阅；本月与更早月份保持不变';
+          service.commit(null, options);
+          void standardsEditorModule.syncDefaultSubscription(sharedModule.deepClone(item), enabled).then((ok) => {
+            if (ok) {
+              feedbackModule.toast(
+                enabled ? '已同步加入默认订阅标准（仅影响之后新建的月份，不改动已有月份）'
+                  : '已从默认订阅标准移除（仅影响之后新建的月份，已有月份保持不变）',
+                'success',
+              );
+              return;
+            }
+            const current = state.monthsByKey?.[targetMonth]?.subscriptions?.items?.find((i) => i.id === targetId);
+            if (current && current.includeByDefault === enabled) {
+              current.includeByDefault = prev;
+              if (service.monthKey() === targetMonth) service.commit(null);
+              else persistenceModule.markMonthDirty('subscriptions', targetMonth);
+            }
+          });
+          return true;
         } else if (!applyCommonField(item, field, el)) return false;
-        service.commit(msg, options);
+        service.commit(null, options);
         return true;
       }
 
@@ -294,7 +286,7 @@
         mergeDraft, monthSnapshot, editableSnapshot, totals, syncCurrentMonth, option, itemHtml,
         defaultDraftItems, visibleDefaultDraftItems, sortDefaultDraftItems, defaultDiffCount,
         defaultItemHtml, defaultsSectionHtml, addDefaultItem, deleteDefaultItem, updateDefaultField,
-        updateFutureLifecycle, renderSummary, render, updateResetControl, resetToDefaults,
+        renderSummary, render, updateResetControl, resetToDefaults,
         commit, addItem, deleteItem, updateField,
       });
     },
