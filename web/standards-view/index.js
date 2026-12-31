@@ -12,50 +12,62 @@
 
       const delCustomBtnHtml = (loc) => `<button type="button" class="link danger" data-action="del-custom" data-loc="${esc(loc)}">删除</button>`;
 
-      function findStdCurrency(holder, loc) {
-        const keys = Object.keys(holder || {}), cur = locationsModule.locationCurrency(loc);
+      function findStdCurrency(holder, loc, isDefaults = false) {
+        const keys = Object.keys(holder || {});
+        const cur = isDefaults ? locationsModule.defaultLocationCurrency(loc) : locationsModule.locationCurrency(loc);
         return !keys.length ? cur : (holder[cur] != null ? cur : keys[0]);
       }
 
-      function varRowsHtml(values, locs, chipFor, customs = []) {
+      function varRowsHtml(values, locs, chipFor, customs = [], opts = {}) {
+        const isDefaults = !!opts.isDefaults;
+        const nameFor = (loc) => (isDefaults ? locationsModule.defaultLocName(loc) : locationsModule.locName(loc));
+        const colorFor = (loc) => (isDefaults ? locationsModule.defaultLocColor(loc) : locationsModule.locColor(loc));
         let html = '';
         for (const loc of locs) {
-          const curr = service.findStdCurrency(values.variable[loc], loc), name = locationsModule.locName(loc);
+          if (!values.variable?.[loc]) continue;
+          const curr = service.findStdCurrency(values.variable[loc], loc, isDefaults), name = nameFor(loc);
+          const isNew = !!opts.isNew?.(loc), canDelete = !!opts.deletable?.(loc);
           html += budgetRowHtml({
-            color: locationsModule.locColor(loc), letter: catLetter(name), title: esc(name),
+            color: colorFor(loc), letter: catLetter(name), title: isNew ? `${esc(name)} <span class="muted">新建</span>` : esc(name),
             sub: `${esc(curr)} · 每日`, chip: chipFor('variable', loc, curr, ''),
-            inputs: service.rowInputHtml('variable', loc, curr, '', values.variable[loc][curr]),
+            inputs: service.rowInputHtml('variable', loc, curr, '', values.variable[loc][curr]) + (canDelete ? service.delCustomBtnHtml(loc) : ''),
           });
         }
         for (const c of customs) {
-          const val = values.variable[c.key]?.[c.currency];
+          const val = values.variable?.[c.key]?.[c.currency];
           if (val == null) continue;
           html += budgetRowHtml({
-            color: locationsModule.locColor(c.key), letter: catLetter(c.name), title: `${esc(c.name)} <span class="muted">新建</span>`,
+            color: colorFor(c.key), letter: catLetter(c.name), title: `${esc(c.name)} <span class="muted">新建</span>`,
             sub: `${esc(c.currency)} · 每日`, inputs: service.rowInputHtml('variable', c.key, c.currency, '', val) + service.delCustomBtnHtml(c.key),
           });
         }
         return html || '<p class="empty">暂无定居地点</p>';
       }
 
-      function renderTravelStandardsBlocks({ values, chipFor, customs, locs, emptyText, ruleText, showRule = true }) {
-        const all = Object.keys(values.travel || {}), explicit = Array.isArray(locs);
+      function renderTravelStandardsBlocks({ values, chipFor, customs, locs, emptyText, ruleText, showRule = true, isDefaults = false, deletable = null, isNew = null }) {
+        const customTravel = (customs || []).filter((x) => x.category === 'travel');
+        const customKeys = new Set(customTravel.map((x) => x.key));
+        const all = Object.keys(values.travel || {}).filter((k) => !customKeys.has(k)), explicit = Array.isArray(locs);
         const include = (k) => (explicit ? locs.includes(k) : travelModule.isTravelLocationSelected(k));
+        const nameFor = (loc) => (isDefaults ? locationsModule.defaultLocName(loc) : locationsModule.locName(loc));
+        const colorFor = (loc) => (isDefaults ? locationsModule.defaultLocColor(loc) : locationsModule.locColor(loc));
         let rows = '';
         for (const loc of (explicit ? locs.filter((l) => all.includes(l)) : all.filter(travelModule.isTravelLocationSelected))) {
-          const curr = service.findStdCurrency(values.travel[loc], loc), sub = values.travel[loc][curr] || { daily: 0, once: 0 }, name = locationsModule.locName(loc);
+          if (!values.travel?.[loc]) continue;
+          const curr = service.findStdCurrency(values.travel[loc], loc, isDefaults), sub = values.travel[loc][curr] || { daily: 0, once: 0 }, name = nameFor(loc);
+          const showNew = !!isNew?.(loc), canDelete = !!deletable?.(loc);
           rows += budgetRowHtml({
-            color: locationsModule.locColor(loc), letter: catLetter(name), title: esc(name), sub: `${esc(curr)} · 每日 / 单次`,
+            color: colorFor(loc), letter: catLetter(name), title: showNew ? `${esc(name)} <span class="muted">新建</span>` : esc(name), sub: `${esc(curr)} · 每日 / 单次`,
             chip: chipFor('travel', loc, curr, 'daily') + chipFor('travel', loc, curr, 'once'),
             inputs: `<label class="amt-lab">每日${service.rowInputHtml('travel', loc, curr, 'daily', sub.daily)}</label>
-              <label class="amt-lab">单次${service.rowInputHtml('travel', loc, curr, 'once', sub.once)}</label>`,
+              <label class="amt-lab">单次${service.rowInputHtml('travel', loc, curr, 'once', sub.once)}</label>${canDelete ? service.delCustomBtnHtml(loc) : ''}`,
           });
         }
-        for (const c of (customs || []).filter((x) => x.category === 'travel' && include(x.key))) {
-          const sub = values.travel[c.key]?.[c.currency];
+        for (const c of customTravel.filter((x) => include(x.key))) {
+          const sub = values.travel?.[c.key]?.[c.currency];
           if (!sub) continue;
           rows += budgetRowHtml({
-            color: locationsModule.locColor(c.key), letter: catLetter(c.name), title: `${esc(c.name)} <span class="muted">新建</span>`,
+            color: colorFor(c.key), letter: catLetter(c.name), title: `${esc(c.name)} <span class="muted">新建</span>`,
             sub: `${esc(c.currency)} · 每日 / 单次`,
             inputs: `<label class="amt-lab">每日${service.rowInputHtml('travel', c.key, c.currency, 'daily', sub.daily)}</label>
               <label class="amt-lab">单次${service.rowInputHtml('travel', c.key, c.currency, 'once', sub.once)}</label>${service.delCustomBtnHtml(c.key)}`,
@@ -68,10 +80,11 @@
       }
 
       function renderMonthStandardsPanel() {
-        const defs = state.meta.default_standards, values = state.standards;
+        const values = state.standards;
         standardsModule.ensureExtraStandards();
-        const locs = Object.keys(state.monthStandardsSnapshot ? values.variable : defs.variable);
-        const customs = state.monthStandardsSnapshot ? [] : locationsModule.activeCustomLocations().filter((c) => c.category === 'variable');
+        const customs = locationsModule.activeCustomLocations().filter((c) => c.category === 'variable' && values.variable?.[c.key]?.[c.currency] != null);
+        const customKeys = new Set(customs.map((c) => c.key));
+        const locs = Object.keys(values.variable || {}).filter((k) => !customKeys.has(k));
         sharedModule.setHtml('#variable-standards-table', varRowsHtml(values, locs, standardsEditorModule.monthDiffChip, customs));
         service.renderFixedStandardsBlock();
         service.renderTravelStandardsBlock();
@@ -93,7 +106,7 @@
         if (!state.includeTravel || !state.meta) { host.innerHTML = ''; return; }
         host.innerHTML = `<article class="sheet" id="card-travel-standards">${service.renderTravelStandardsBlocks({
           values: state.standards, chipFor: standardsEditorModule.monthDiffChip,
-          customs: state.monthStandardsSnapshot ? [] : locationsModule.activeCustomLocations(),
+          customs: locationsModule.activeCustomLocations(),
         })}</article>`;
       }
 
@@ -102,9 +115,17 @@
         if (!host) return;
         if (!state.editingDefaults || !state.defaultsDraft) { host.innerHTML = ''; return; }
         const values = state.defaultsDraft.standards, scope = service.defaultsScope();
-        const varBlock = `<div class="row-list" data-table="variable">${varRowsHtml(values, Object.keys(values.variable || {}), standardsEditorModule.defaultsDiffChip)}</div>`;
+        const savedVar = state.meta?.default_standards?.variable || {};
+        const savedTrv = state.meta?.default_standards?.travel || {};
+        const varLocs = Object.keys(values.variable || {});
+        const varBlock = `<div class="row-list" data-table="variable">${varRowsHtml(values, varLocs, standardsEditorModule.defaultsDiffChip, [], {
+          isDefaults: true,
+          isNew: (loc) => !Object.hasOwn(savedVar, loc),
+          deletable: () => varLocs.length > 1,
+        })}</div>`;
         const trvBlock = `<div class="defaults-travel-block">${service.renderTravelStandardsBlocks({
           values, chipFor: standardsEditorModule.defaultsDiffChip, customs: [], locs: scope.travelLocs, showRule: false,
+          isDefaults: true, isNew: (loc) => !Object.hasOwn(savedTrv, loc), deletable: () => true,
           emptyText: state.defaultsShowAll ? '暂无旅居地点' : '本月行程里还没有旅居地点；勾选上方「显示全部旅居预算」可查看全部。',
         })}</div>`;
         host.innerHTML = `<section class="defaults-section defaults-budget-section">

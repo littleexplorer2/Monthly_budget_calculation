@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createApp, defaultStateFixture } = require('./helpers/dom-stub');
+const { createApp, defaultMetaFixture, defaultStateFixture } = require('./helpers/dom-stub');
 
 function deferred() {
   let resolve;
@@ -128,13 +128,18 @@ test('订阅页恢复按钮接收服务器目录，同时保留响应前在同�
       Mainland: true, Overseas: true,
     } }] } },
   };
-  const { app, doc, requests } = createApp({ state, resetSubscriptions: async (request, current) => {
+  const fixture = createApp({ state, resetSubscriptions: async (request, current) => {
     assert.deepEqual(request.body, { base_revision: current.revision });
     await resetResponse.promise;
+    const { included, ...catalogItem } = regional;
+    fixture.meta.default_subscriptions = [catalogItem];
+    fixture.meta.default_subscriptions_configured = true;
     return { ...current, revision: current.revision + 1,
       subscriptions: { items: [regional], retiredIds: [] } };
   } });
+  const { app, doc, requests } = fixture;
   await app.init();
+  assert.equal(app.state.meta.default_subscriptions.length, 0);
   const manualStart = doc.querySelector('#cal-manual-start');
   const manualEnd = doc.querySelector('#cal-manual-end');
   manualStart.value = `${key}-12`;
@@ -156,15 +161,18 @@ test('订阅页恢复按钮接收服务器目录，同时保留响应前在同�
   assert.equal(current.itinerary.Shenzhen.length, 1);
   assert.equal(manualStart.value, `${key}-12`);
   assert.equal(manualEnd.value, `${key}-17`);
-  assert.equal(app.state.meta.default_subscriptions.length, 0, '按钮不使用浏览器缓存目录');
+  assert.equal(app.state.meta.default_subscriptions[0].id, regional.id, '恢复后重新读取服务器已保存的目录');
   assert.equal(app.state.standards.fixed.Mainland.HKD, 0);
   assert.equal(app.state.standards.fixed.Overseas.HKD, 48);
   assert.equal(doc.querySelector('[data-subscription-id="regional"]'), null);
   assert.equal(doc.querySelector('#subscription-list').inert, false);
+  doc.querySelector('#region-seg [data-region="Overseas"]').click();
+  assert.equal(doc.querySelector('[data-subscription-id="regional"] input[data-subscription-field="includeByDefault"]').checked, true);
   await app.navigateToMonth(2026, 8);
   const savedOptions = requests.find((request) => request.url === `/api/months/${key}` && request.method === 'PUT');
   assert.equal(savedOptions.body.base_revision, current.revision);
   assert.equal(savedOptions.body.data.options.includeTravel, true);
+  assert.equal(savedOptions.body.data.options.region, 'Overseas');
   assert.equal(savedOptions.body.data.subscriptions.items[0].amount, 48);
 });
 
@@ -216,32 +224,43 @@ test('恢复发生跨标签冲突时保留行程草稿并核对服务器的新�
   assert.equal(manualStart.value, `${key}-15`);
 });
 
-test('按下恢复前先保存刚取消的月订阅，避免取消状态在防抖期间丢失', async () => {
+test('取消计入默认保存期间禁用当月恢复，保存完成后使用新目录', async () => {
   const key = '2026-09';
+  const meta = defaultMetaFixture();
+  const item = { id: 'monthly', name: '默认项目', currency: 'CNY', cycle: 'monthly', amount: 5, includeByDefault: true };
+  meta.default_subscriptions = [item];
+  meta.default_subscriptions_configured = true;
   const state = { version: 1, year: 2026, month: 9, subscriptionsByMonth: { [key]: { items: [
-    { id: 'monthly', name: '默认项目', currency: 'CNY', cycle: 'monthly', amount: 5,
-      included: true, includeByDefault: true },
+    { ...item, included: true },
   ] } } };
-  const { app, doc, requests } = createApp({ state, resetSubscriptions: (request, current) => {
-    assert.equal(request.body.base_revision, current.revision);
-    return { ...current, revision: current.revision + 1, subscriptions: {
-      ...current.subscriptions, items: [{ ...current.subscriptions.items[0], amount: 12 }],
-    } };
-  } });
+  const save = deferred();
+  const fixture = createApp({
+    state, meta, defaultsFailure: () => save.promise,
+    resetSubscriptions(request, current) {
+      assert.equal(request.body.base_revision, current.revision);
+      assert.equal(fixture.meta.default_subscriptions.find((entry) => entry.id === item.id).includeByDefault, false);
+      return { ...current, revision: current.revision + 1, subscriptions: { items: [], retiredIds: [] } };
+    },
+  });
+  const { app, doc, requests } = fixture;
   await app.init();
   const cancel = doc.querySelector('input[data-subscription-field="includeByDefault"]');
-  cancel.checked = false;
-  cancel.dispatchEvent({ type: 'change', bubbles: true, target: cancel });
   const button = doc.querySelector('#btn-reset-subscriptions');
   const before = requests.length;
+  cancel.checked = false;
+  cancel.dispatchEvent({ type: 'change', bubbles: true, target: cancel });
+  assert.equal(button.disabled, true);
+  button.click();
+  assert.equal(requests.some((request) => request.url.endsWith('/subscriptions/reset')), false);
+  save.resolve(null);
+  await waitFor(() => !button.disabled);
+  assert.equal(app.state.monthsByKey[key].subscriptions.items[0].includeByDefault, true);
   button.click();
   await waitFor(() => !button.disabled);
   assert.deepEqual(requests.slice(before).map(({ method, url }) => [method, url]), [
-    ['PUT', `/api/months/${key}`], ['POST', `/api/months/${key}/subscriptions/reset`],
+    ['POST', '/api/defaults'], ['POST', `/api/months/${key}/subscriptions/reset`], ['GET', '/api/meta'],
   ]);
-  const restored = app.state.monthsByKey[key].subscriptions.items[0];
-  assert.equal(restored.includeByDefault, false);
-  assert.equal(restored.amount, 12);
+  assert.equal(app.state.monthsByKey[key].subscriptions.items.length, 0);
 });
 
 test('首次添加项目建立空目录月份后即可恢复为空目录', async () => {

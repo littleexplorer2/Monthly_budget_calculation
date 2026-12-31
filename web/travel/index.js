@@ -6,9 +6,8 @@
     create({ calendar, locations, persistence, shared, standardsView, state: stateModule }, service = {}) {
       const { state } = stateModule;
       function travelLocations() {
-        const defs = state.monthStandardsSnapshot ? state.standards : state.meta.default_standards;
         return Array.from(new Set([
-          ...Object.keys(defs.travel),
+          ...Object.keys(state.standards?.travel || {}),
           ...locations.activeCustomLocations().filter((c) => c.category === 'travel').map((c) => c.key),
         ]));
       }

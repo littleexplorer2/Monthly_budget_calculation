@@ -140,25 +140,27 @@ def default_standards_snapshot() -> dict:
 def _normalize_subscription_defaults(raw) -> list[dict]:
     if not isinstance(raw, list):
         raise ValueError("默认订阅项目必须是数组")
+    if len(raw) > 500:
+        raise ValueError("默认订阅项目最多保存 500 项")
     out, seen = [], set()
     for idx, item in enumerate(raw):
         p = f"默认订阅[{idx}]"
         if not isinstance(item, dict):
             raise ValueError(f"{p} 必须是对象")
-        iid = str(item.get("id", "")).strip()
-        if not _ID_RE.fullmatch(iid):
+        raw_id = item.get("id")
+        if not isinstance(raw_id, str) or not _ID_RE.fullmatch(iid := raw_id.strip()):
             raise ValueError(f"{p}.id 必须是 1-64 位字母、数字或 ._:-")
         if iid in seen:
             raise ValueError(f"默认订阅项目 id 重复：{iid}")
         seen.add(iid)
-        name = str(item.get("name", "")).strip()
-        if not name or len(name) > 120:
+        raw_name = item.get("name")
+        if not isinstance(raw_name, str) or not (name := raw_name.strip()) or len(name) > 120:
             raise ValueError(f"{p}.name 必须是 1-120 个字符")
-        curr = str(item.get("currency", "")).strip().upper()
-        if curr not in ("CNY", "HKD", "USD"):
+        raw_curr = item.get("currency")
+        if not isinstance(raw_curr, str) or (curr := raw_curr.strip().upper()) not in ("CNY", "HKD", "USD"):
             raise ValueError(f"{p}.currency 只支持 CNY、HKD、USD")
-        cyc = str(item.get("cycle", "")).strip().lower()
-        if cyc not in ("monthly", "yearly"):
+        raw_cyc = item.get("cycle")
+        if not isinstance(raw_cyc, str) or (cyc := raw_cyc.strip().lower()) not in ("monthly", "yearly"):
             raise ValueError(f"{p}.cycle 只支持 monthly 或 yearly")
         try:
             amount = validate_amount(item.get("amount"), f"{p}.amount")
@@ -193,7 +195,7 @@ def save_default_standards(payload: dict, expected_revision: str | None = None) 
             raise ValueError("data/defaults.json 已损坏；为避免覆盖原始证据，保存已拒绝。请先复制该文件并显式恢复出厂默认值")
         if expected_revision is not None and expected_revision != default_standards_snapshot()["revision"]:
             raise DefaultsRevisionConflict("服务器默认标准已被另一个标签页修改；请刷新页面后重新编辑")
-        norm = normalize_defaults_payload(payload, default_extra=EXTRA_BUDGET_STANDARDS)
+        norm = normalize_defaults_payload(payload, default_extra=_BUILTIN_EXTRA_BUDGET_STANDARDS)
         norm["subscriptions"] = _normalize_subscription_defaults(payload.get("subscriptions", []))
         atomic_write_text(_DEFAULTS_FILE, json.dumps(norm, ensure_ascii=False, indent=2))
         _apply_defaults_dict(norm, subscriptions_configured=True)

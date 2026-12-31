@@ -11,7 +11,8 @@
       const renderAll = () => monthlyModule.renderMonthContext();
 
       function handleStdInput(el, applyFn) {
-        const { cat, loc, curr, field } = el.dataset, v = Number(el.value);
+        const raw = String(el.value ?? '').trim();
+        const { cat, loc, curr, field } = el.dataset, v = raw === '' ? Number.NaN : Number(raw);
         if (!Number.isFinite(v) || v < 0) { el.classList.add('invalid'); return; }
         el.classList.remove('invalid');
         applyFn(cat, loc, curr, field, v);
@@ -105,7 +106,9 @@
         });
         on('#chk-defaults-show-all', 'change', (ev) => { state.defaultsShowAll = !!ev.target.checked; standardsViewModule.renderDefaultsPanel(); standardsViewModule.updateDefaultsScopeHint(); });
         on('#btn-discard-defaults', 'click', () => {
-          if (!standardsEditorModule.defaultsDraftDirty()) return feedbackModule.toast('默认标准没有未保存的改动', 'info');
+          if (standardsEditorModule.runtime.defaultsSaveInFlight) return;
+          const hasInvalid = $$('.defaults-editor .invalid').length > 0;
+          if (!standardsEditorModule.defaultsDraftDirty() && !hasInvalid) return feedbackModule.toast('默认标准没有未保存的改动', 'info');
           if (!confirm('放弃对默认标准的未保存修改，恢复为服务器上已保存的默认值？')) return;
           standardsEditorModule.reconstructDefaultsDraft();
           standardsViewModule.renderStandards(); calendarModule.renderLocChips(); travelModule.renderTravelPicker();

@@ -209,11 +209,11 @@
       }
     },
     {
-      "id": "sub-f60db6fe-b1f0-45ef-aebb-c5c207d48bea",
-      "name": "Grok Build Premium 订阅",
-      "currency": "HKD",
+      "id": "sub-774a95e0-eb46-4678-b7de-65eef7cb14ea",
+      "name": "机场订阅",
+      "currency": "CNY",
       "cycle": "monthly",
-      "amount": 235.0,
+      "amount": 15.0,
       "includeByDefault": true,
       "appliesTo": {
         "Mainland": true,

@@ -106,6 +106,7 @@ function loadAppForTest(storage = new Map(), tabId = 'test-tab') {
       flush: modules.persistence.flushPersist,
       persist: modules.persistence.persist,
       ensureDraft: modules.persistence.ensureLocalMonthDraft,
+      requestMonthCreation: modules.persistence.requestMonthCreation,
       snapshot: modules.persistence.snapshotBundle,
       applyOffline: modules.persistence.applyOfflineBundle,
       recover: modules.persistence.applyLocalRecovery,
@@ -139,6 +140,31 @@ function loadAppForTest(storage = new Map(), tabId = 'test-tab') {
     },
   };
 }
+
+test('建月冲突后迟到的默认元数据不能覆盖本页刚保存的目录', async () => {
+  const app = loadAppForTest();
+  app.seed();
+  const old = { ...app.state.meta, defaults_revision: 'old' };
+  app.state.meta = old;
+  let returnMetadata;
+  const delayedMeta = new Promise((resolve) => { returnMetadata = resolve; });
+  let started;
+  const reading = new Promise((resolve) => { started = resolve; });
+  app.setApi(async (url) => {
+    if (url === '/api/meta') {
+      started();
+      return delayedMeta;
+    }
+    throw Object.assign(new Error('默认配置已更新'), { code: 'DEFAULTS_CONFLICT' });
+  });
+  const rejected = assert.rejects(app.requestMonthCreation('2026-10'), { code: 'DEFAULTS_CONFLICT' });
+  await reading;
+  const newest = { ...old, defaults_revision: 'new', default_subscriptions: [{ id: 'item', includeByDefault: true }] };
+  app.state.meta = newest;
+  returnMetadata({ ...old, defaults_revision: 'intermediate' });
+  await rejected;
+  assert.equal(app.state.meta, newest);
+});
 
 test('revision=0 draft is explicitly ensured before the first entity PUT', async () => {
   const app = loadAppForTest();

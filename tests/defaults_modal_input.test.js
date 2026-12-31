@@ -154,3 +154,78 @@ test('当月面板的输入同样不会替换节点（回归对照）', async ()
   assert.equal(doc.querySelector(sel), input, '当月输入过程中节点被替换');
   assert.equal(app.state.standards.variable.Shenzhen.CNY, 130);
 });
+
+test('弹窗里清空数字输入标记为无效并阻止保存，修改周期和适用区域不重建同行输入框', async () => {
+  const { doc, app } = await openDefaultsWithAll('Mainland');
+  const daily = doc.querySelector('.defaults-editor input[data-cat="variable"][data-loc="Shenzhen"]');
+  const nameInput = defaultSubscriptionInput(doc, 'name');
+  const original = app.state.defaultsDraft.standards.variable.Shenzhen.CNY;
+
+  daily.value = '';
+  daily.dispatchEvent({ type: 'input', bubbles: true, target: daily });
+  assert.equal(daily.classList.contains('invalid'), true, '清空金额应标为无效，而非静默改写成 0');
+  assert.equal(app.state.defaultsDraft.standards.variable.Shenzhen.CNY, original);
+
+  doc.querySelector('#btn-save-defaults').click();
+  assert.match(doc.querySelector('#toast').textContent, /无效输入/);
+
+  daily.value = String(original);
+  daily.dispatchEvent({ type: 'input', bubbles: true, target: daily });
+  assert.equal(daily.classList.contains('invalid'), false);
+
+  const cycle = defaultSubscriptionInput(doc, 'cycle');
+  cycle.value = 'yearly';
+  cycle.dispatchEvent({ type: 'change', bubbles: true, target: cycle });
+  assert.equal(defaultSubscriptionInput(doc, 'name'), nameInput, '切换默认订阅周期不应重建订阅节点');
+  assert.equal(
+    doc.querySelector('[data-default-subscription-id="default-one"] .subscription-amount > span').textContent,
+    '年付金额',
+  );
+
+  const overseas = doc.querySelector('[data-default-subscription-id="default-one"] input[data-region="Overseas"]');
+  overseas.checked = false;
+  overseas.dispatchEvent({ type: 'change', bubbles: true, target: overseas });
+  assert.equal(defaultSubscriptionInput(doc, 'name'), nameInput, '切换默认订阅适用区域不应重建订阅节点');
+  assert.equal(
+    doc.querySelector('[data-default-subscription-id="default-one"] .subscription-region-picker > summary').textContent,
+    '仅内地',
+  );
+});
+
+test('默认标准弹窗支持删除地点但禁止删除最后一个定居地点，且不把当月旧名称带入默认弹窗', async () => {
+  const meta = defaultMetaFixture();
+  meta.location_names.Shenzhen = '深圳（默认）';
+  const state = {
+    version: 1, year: 2026, month: 9,
+    overridesByMonth: {
+      '2026-09': {
+        _snapshot: true,
+        variable: { Shenzhen: { CNY: 80 } },
+        travel: {},
+        custom_locations: [], custom_currencies: {},
+        _locations: [{ key: 'Shenzhen', name: '深圳（九月归档）', category: 'variable', currency: 'CNY' }],
+        _location_names: { Shenzhen: '深圳（九月归档）' },
+        _currency_names: { CNY: '人民币' },
+      },
+    },
+  };
+  const { doc, app } = createApp({ meta, state });
+  await app.init();
+  await sleep(50);
+
+  doc.querySelector('#btn-defaults-modal').click();
+  const editorHtml = doc.querySelector('.defaults-editor').innerHTML;
+  assert.match(editorHtml, /深圳（默认）/, '默认弹窗应显示默认目录名称，而不是当月归档名称');
+  assert.doesNotMatch(editorHtml, /深圳（九月归档）/);
+
+  // 删除多余定居地点直到只剩最后一个，最后一个不得被删空
+  const btn = doc.querySelector('.defaults-editor button[data-action="del-custom"][data-loc="HongKong"]');
+  assert.ok(btn, '应提供删除按钮: HongKong');
+  btn.click();
+  assert.deepEqual(Object.keys(app.state.defaultsDraft.standards.variable), ['Shenzhen']);
+  assert.equal(
+    doc.querySelector('.defaults-editor button[data-action="del-custom"][data-loc="Shenzhen"]'),
+    null,
+    '仅剩最后一个定居地点时不应显示删除按钮',
+  );
+});

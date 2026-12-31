@@ -42,7 +42,7 @@ class El {
     this._listeners = new Map();
     this.classList = new ClassList(this);
     this.style = { cssText: '' };
-    this._value = '';
+    this._value = null;
     this.selectionStart = 0;
     this.selectionEnd = 0;
     this.scrollTop = 0;
@@ -178,7 +178,7 @@ class El {
   querySelector(sel) { const found = queryAll(this, sel, true); return found.length ? found[0] : null; }
   querySelectorAll(sel) { return queryAll(this, sel, false); }
 
-  get value() { return this._value !== '' ? this._value : (this.getAttribute('value') || ''); }
+  get value() { return this._value !== null ? this._value : (this.getAttribute('value') || ''); }
   set value(v) { this._value = String(v); this._htmlCache = null; }
   get disabled() { return this.hasAttribute('disabled'); }
   set disabled(v) { if (v) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
@@ -602,7 +602,7 @@ function createApp(options = {}) {
           const failure = typeof options.defaultsFailure === 'function'
             ? await options.defaultsFailure(request)
             : options.defaultsFailure;
-          return {
+          if (failure) return {
             ok: false,
             status: Number(failure?.status) || 500,
             json: async () => failure?.body || { error: { code: 'defaults_save_failed', message: '测试：保存默认配置失败' } },

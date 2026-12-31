@@ -262,6 +262,17 @@
         return conflicts;
       }
 
+      async function refreshDefaultsMeta() {
+        const previous = state.meta;
+        try {
+          const latest = await apiModule.api('/api/meta', { timeout: 15000 });
+          if (state.meta === previous) {
+            state.meta = latest;
+            monthlyModule.onDefaultsMetaRefreshed();
+          }
+        } catch (_) {}
+      }
+
       async function requestMonthCreation(key) {
         try {
           const res = await apiModule.api(`/api/months/${encodeURIComponent(key)}/ensure`, {
@@ -269,7 +280,7 @@
           });
           return validateDocument(res.month, key);
         } catch (err) {
-          if (err.code === 'DEFAULTS_CONFLICT') { try { state.meta = await apiModule.api('/api/meta', { timeout: 15000 }); } catch (_) {} }
+          if (err.code === 'DEFAULTS_CONFLICT') await refreshDefaultsMeta();
           throw err;
         }
       }
@@ -314,7 +325,7 @@
             for (const f of dirty) merged[f] = f === 'subscriptions' ? subscriptionsModule.mergeDraft(baseline.subscriptions, entity.subscriptions) : clone(entity[f]);
             state.monthsByKey[key] = merged; runtime.serverMonthBaselines[key] = clone(baseline);
             if (key === monthlyModule.monthKey() && sharedModule.$('#month-label')) {
-              if (!sameValue(entity.subscriptions, merged.subscriptions)) monthlyModule.switchMonthData();
+              if (!sameValue(entity.subscriptions, merged.subscriptions) || !sameValue(entity.standards, merged.standards)) monthlyModule.switchMonthData();
               else subscriptionsModule.updateResetControl();
             }
             entity = merged;
@@ -446,11 +457,14 @@
           if (err.code === 'STATE_CONFLICT' && state.monthsByKey[key]) {
             service.mergeMonthAfterConflict(key, validateDocument(await apiModule.api(path, { timeout: 15000 }), key));
             service.writeLocalCache(service.snapshotBundle());
+          } else if (err.code === 'BAD_REQUEST') {
+            await refreshDefaultsMeta();
           }
           throw err;
         }
         if (!state.monthsByKey[key] || !service.acceptSavedMonth(doc, {}, key)) throw new Error('月份已改变，请重新打开该月核对订阅');
         monthlyModule.renderSubscriptionChange(key);
+        await refreshDefaultsMeta();
       });
 
       async function saveSelection(month) {

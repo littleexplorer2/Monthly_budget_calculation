@@ -85,6 +85,7 @@ function loadAppForTest() {
       applyDefaultsInput: modules.standardsEditor.applyDefaultsInput,
       refreshDefaultsAfterServerChange: modules.standardsEditor.refreshDefaultsAfterServerChange,
       saveDefaultStandardsToServer: modules.standardsEditor.saveDefaultStandardsToServer,
+      restoreFactoryDefaults: modules.standardsEditor.restoreFactoryDefaults,
       persistNow: () => modules.persistence.persist('now'),
       markMonthDirty: modules.persistence.markMonthDirty,
       snapshotBundle: modules.persistence.snapshotBundle,
@@ -168,6 +169,24 @@ function loadAppForTest() {
     fetchCalls,
   };
 }
+
+test('恢复出厂默认后重新启用默认标准入口和保存状态', async () => {
+  const app = loadAppForTest();
+  app.seed();
+  const button = app.el('#btn-defaults-modal');
+  const savedMeta = { ...app.state.meta, defaults_revision: '1'.repeat(64), default_subscriptions: [] };
+  app.setApi(async (url, request) => {
+    assert.equal(url, '/api/defaults/reset');
+    assert.equal(request.body.base_revision, '0'.repeat(64));
+    assert.equal(button.disabled, true);
+    return savedMeta;
+  });
+  await app.restoreFactoryDefaults();
+  assert.equal(app.state.meta.defaults_revision, savedMeta.defaults_revision);
+  assert.equal(button.disabled, false);
+  app.openDefaultsModal();
+  assert.equal(app.state.editingDefaults, true);
+});
 
 test('打开默认配置不会把当月临时地点或币种隐式提升为服务器默认值', () => {
   const app = loadAppForTest();
@@ -611,4 +630,66 @@ test('完整月份保留已从默认目录移除的地点、标准和历史名�
   assert.deepEqual(JSON.parse(JSON.stringify(app.state.standards.variable)), { Archived: { HKD: 17 } });
   assert.equal(app.state.monthLocationNames.Archived, '旧地点');
   assert.equal(app.state.monthCurrencyNames.HKD, '旧币种名');
+});
+
+test('countStandardsDiffs 能正确检测 extra 币种差异', () => {
+  const app = loadAppForTest();
+  app.seed();
+  const a = JSON.parse(JSON.stringify(app.state.meta.default_standards));
+  const b = JSON.parse(JSON.stringify(app.state.meta.default_standards));
+  assert.equal(app.countStandardsDiffs(a, b), 0);
+  a.extra.USD = 15;
+  assert.equal(app.countStandardsDiffs(a, b), 1);
+});
+
+test('恢复出厂默认响应丢失但服务器已恢复时按最新元数据同步', async () => {
+  const app = loadAppForTest();
+  app.seed();
+  const resetMeta = {
+    ...JSON.parse(JSON.stringify(app.state.meta)),
+    defaults_customized: false,
+    defaults_revision: '9'.repeat(64),
+    default_subscriptions: [],
+    default_subscriptions_configured: false,
+    warnings: [],
+  };
+  const toasts = [];
+  app.setToast((message, type) => toasts.push({ message, type }));
+  app.setApi(async (url) => {
+    if (url === '/api/defaults/reset') throw new Error('502 Bad Gateway');
+    if (url === '/api/meta') return resetMeta;
+    throw new Error(`unexpected request: ${url}`);
+  });
+  await app.restoreFactoryDefaults();
+  assert.equal(app.state.meta.defaults_revision, '9'.repeat(64));
+  assert.equal(app.state.meta.defaults_customized, false);
+  assert.match(toasts.at(-1).message, /已恢复出厂默认/);
+});
+
+test('打开默认标准弹窗新增并保存新地点时，不污染当月列表且不崩溃', async () => {
+  const app = loadAppForTest();
+  app.seed();
+  app.state.monthStandardsSnapshot = false;
+  app.openDefaultsModal();
+  const varTableBefore = app.el('#variable-standards-table').innerHTML;
+  assert.equal((varTableBefore.match(/data-loc="Shenzhen"/g) || []).length, 1,
+    '打开默认标准弹窗不应在当月可变预算表中把默认地点重复渲染为新建项');
+
+  app.state.defaultsDraft.standards.variable.Tokyo = { JPY: 5000 };
+  app.state.defaultsDraft.locations.push({ key: 'Tokyo', name: '东京', category: 'variable', currency: 'JPY' });
+  app.state.defaultsDraft.locationNames.Tokyo = '东京';
+  app.renderStandards();
+  assert.match(app.el('.defaults-editor').innerHTML, /data-action="del-custom" data-loc="Tokyo"/,
+    '默认弹窗新建的地点应提供删除按钮');
+  assert.doesNotMatch(app.el('#variable-standards-table').innerHTML, /Tokyo/,
+    '默认弹窗草稿新建的地点不得泄漏到当月面板');
+
+  const nextMeta = JSON.parse(JSON.stringify(app.state.meta));
+  nextMeta.defaults_revision = '2'.repeat(64);
+  nextMeta.default_standards.variable.Tokyo = { JPY: 5000 };
+  nextMeta.locations.push({ key: 'Tokyo', name: '东京', category: 'variable', currency: 'JPY' });
+  nextMeta.location_names.Tokyo = '东京';
+  app.refreshDefaultsAfterServerChange(nextMeta);
+  assert.equal(app.state.standards.variable.Tokyo, undefined, '保存新默认地点不应改写当月标准');
+  assert.doesNotMatch(app.el('#variable-standards-table').innerHTML, /Tokyo/);
 });

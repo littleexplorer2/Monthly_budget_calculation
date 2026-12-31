@@ -37,9 +37,17 @@ def _norm_entry(category: str, val, path: str):
 
 
 def _name_map(raw, label: str) -> dict[str, str]:
-    raw = raw or {}
+    raw = {} if raw is None else raw
     _fail(not isinstance(raw, dict), f"{label} 必须是对象")
-    return {k: n for key, name in raw.items() if (k := str(key).strip()) and (n := str(name).strip())}
+    out = {}
+    for key, name in raw.items():
+        _fail(not isinstance(key, str) or not isinstance(name, str), f"{label} 的键和名称必须是字符串")
+        k, n = key.strip(), name.strip()
+        if not k or not n:
+            continue
+        _fail(len(k) > 120 or len(n) > 120, f"{label}.{k} 长度不能超过 120 个字符")
+        out[k] = n
+    return out
 
 
 def _norm_location_group(raw, category: str, label: str, *, required: bool = False) -> dict:
@@ -50,8 +58,10 @@ def _norm_location_group(raw, category: str, label: str, *, required: bool = Fal
     )
     out = {}
     for loc, std in raw.items():
-        key = str(loc).strip()
-        _fail(not key, f"{label}地点名称不能为空")
+        _fail(not isinstance(loc, str), f"{label}地点标识必须是字符串")
+        key = loc.strip()
+        _fail(not key or len(key) > 120, f"{label}地点名称不能为空且不能超过 120 个字符")
+        _fail(key in out, f"{label}地点重复：{key}")
         fmt = "金额" if category == "variable" else "{daily, once}"
         _fail(not isinstance(std, dict) or len(std) != 1, f"{label}.{key} 必须是「单一币种: {fmt}」对象")
         curr = _check_currency(next(iter(std)), f"{label}.{key} 币种代码无效：{next(iter(std))}")

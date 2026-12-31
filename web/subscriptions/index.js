@@ -25,6 +25,25 @@
         Object.hasOwn(meta, 'default_subscriptions_configured') ? meta.default_subscriptions_configured === true : Object.hasOwn(meta, 'default_subscriptions')
       );
 
+      function isInDefaultCatalog(id, meta = state.meta) {
+        const catalog = meta?.default_subscriptions;
+        return Array.isArray(catalog) && catalog.some((item) => item.id === id && item.includeByDefault === true);
+      }
+
+      function defaultsBusy() {
+        return state.editingDefaults || standardsEditorModule.runtime.defaultsSaveInFlight;
+      }
+
+      function refreshDefaultControls() {
+        const unavailable = defaultsBusy();
+        for (const checkbox of sharedModule.$$('#subscription-list input[data-subscription-field="includeByDefault"]')) {
+          const id = checkbox.closest('.subscription-row')?.dataset.subscriptionId;
+          checkbox.checked = isInDefaultCatalog(id);
+          checkbox.disabled = unavailable;
+        }
+        updateResetControl();
+      }
+
       function normalizeAppliesTo(item) {
         const raw = item?.appliesTo;
         if (!raw || typeof raw !== 'object') return { Mainland: true, Overseas: true };
@@ -90,7 +109,7 @@
 
       const itemHtml = (item) => `<div class="subscription-row" data-subscription-id="${esc(item.id)}">
         <div class="subscription-row-primary"><div class="subscription-toggle-group">
-          <label class="subscription-toggle" title="勾选后同步加入默认订阅标准，取消后从默认移除；只影响之后新建的月份，不改动已生成月份"><input type="checkbox" data-subscription-field="includeByDefault"${item.includeByDefault ? ' checked' : ''}><span>计入默认</span></label>
+          <label class="subscription-toggle" title="勾选后保存到默认订阅目录，供之后新建的月份使用"><input type="checkbox" data-subscription-field="includeByDefault"${isInDefaultCatalog(item.id) ? ' checked' : ''}><span>计入默认</span></label>
           <label class="subscription-toggle" title="只决定该项目是否计入当前月份固定预算"><input type="checkbox" data-subscription-field="included"${item.included ? ' checked' : ''}><span>计入当月预算</span></label>
         </div><label class="field-stack subscription-name"><span>名称</span><input type="text" maxlength="120" data-subscription-field="name" value="${esc(item.name)}" aria-label="订阅名称"></label>
         <button type="button" class="icon-delete" data-action="delete-subscription" title="删除本月订阅项目" aria-label="删除订阅项目">✕</button></div>
@@ -146,7 +165,7 @@
       const focusName = (sel) => { const inp = sharedModule.$(sel); if (inp) { inp.focus(); inp.setSelectionRange?.(0, inp.value.length); } };
 
       function addDefaultItem() {
-        if (!Array.isArray(state.defaultsDraft?.subscriptions)) return null;
+        if (standardsEditorModule.runtime.defaultsSaveInFlight || !Array.isArray(state.defaultsDraft?.subscriptions)) return null;
         const item = { id: service.createId(), name: '新订阅', currency: 'CNY', cycle: 'monthly', amount: 0, includeByDefault: true, appliesTo: { Mainland: true, Overseas: true } };
         state.defaultsDraft.subscriptions.push(item); standardsViewModule.renderDefaultsPanel();
         focusName(`[data-default-subscription-id="${item.id}"] input[data-default-subscription-field="name"]`);
@@ -154,6 +173,7 @@
       }
 
       function deleteDefaultItem(id) {
+        if (standardsEditorModule.runtime.defaultsSaveInFlight) return false;
         const subs = state.defaultsDraft?.subscriptions, idx = Array.isArray(subs) ? subs.findIndex((i) => i.id === id) : -1;
         if (idx < 0) return false;
         subs.splice(idx, 1); standardsViewModule.renderDefaultsPanel(); return true;
@@ -162,7 +182,8 @@
       function applyCommonField(item, field, el) {
         if (field === 'appliesTo') return service.updateApplicability(item, el.dataset.region, el.checked, el);
         if (field === 'amount') {
-          const a = Number(el.value);
+          const raw = String(el.value ?? '').trim();
+          const a = raw === '' ? Number.NaN : Number(raw);
           if (!Number.isFinite(a) || a < 0) { el.classList.add('invalid'); return false; }
           el.classList.remove('invalid'); item.amount = a; return true;
         }
@@ -176,6 +197,7 @@
       }
 
       function updateDefaultField(el) {
+        if (standardsEditorModule.runtime.defaultsSaveInFlight) return false;
         const row = el?.closest('.subscription-default-row'), field = el?.dataset.defaultSubscriptionField;
         const item = row && field && Array.isArray(state.defaultsDraft?.subscriptions) && state.defaultsDraft.subscriptions.find((i) => i.id === row.dataset.defaultSubscriptionId);
         if (!item) return false;
@@ -187,7 +209,13 @@
         }
         const ok = applyCommonField(item, field, el);
         if (!ok) return false;
-        if (field === 'appliesTo' || field === 'cycle') standardsViewModule.renderDefaultsPanel();
+        if (field === 'appliesTo') {
+          const summary = row.querySelector('.subscription-region-picker > summary');
+          if (summary) summary.textContent = service.applicabilitySummary(item);
+        } else if (field === 'cycle') {
+          const label = row.querySelector('.subscription-amount > span');
+          if (label) label.textContent = item.cycle === 'yearly' ? '年付金额' : '月付金额';
+        }
         return true;
       }
 
@@ -200,7 +228,6 @@
       }
 
       function render() {
-        updateResetControl();
         const snap = service.monthSnapshot(), total = service.syncCurrentMonth();
         service.renderSummary(snap, total);
         sharedModule.setHtml('#subscription-list', EXTRA_CURRENCIES.map((c) => {
@@ -208,18 +235,22 @@
           const rows = items.length ? items.map(service.itemHtml).join('') : `<div class="subscription-currency-empty">暂无 ${c} 订阅</div>`;
           return `<section class="subscription-currency-card" data-subscription-currency="${c}"><header><div class="subscription-currency-title"><strong>${c} 订阅项目</strong><span>${items.length} 项 · 月均 ${fmtMoney(total[c])}</span></div><button type="button" class="text-btn subscription-add-button" data-action="add-subscription" data-currency="${c}" aria-label="新增 ${c} 本月订阅">＋ 新增</button></header><div class="subscription-currency-list">${rows}</div></section>`;
         }).join(''));
+        refreshDefaultControls();
         return total;
       }
 
       function updateResetControl() {
         const btn = sharedModule.$('#btn-reset-subscriptions'), list = sharedModule.$('#subscription-list');
-        if (btn) { btn.disabled = resetting || !(state.monthsByKey[service.monthKey()]?.revision > 0); btn.textContent = resetting ? '正在恢复…' : '恢复默认'; }
+        if (btn) {
+          btn.disabled = resetting || defaultsBusy() || !(state.monthsByKey[service.monthKey()]?.revision > 0);
+          btn.textContent = resetting ? '正在恢复…' : '恢复默认';
+        }
         if (list) list.inert = resetting;
       }
 
       async function resetToDefaults() {
         const key = service.monthKey();
-        if (resetting || !(state.monthsByKey[key]?.revision > 0)) return false;
+        if (resetting || defaultsBusy() || !(state.monthsByKey[key]?.revision > 0)) return false;
         resetting = true; updateResetControl();
         try { await persistenceModule.resetMonthSubscriptions(key); feedbackModule.toast(`已恢复 ${key} 的默认订阅`, 'success'); return true; }
         catch (err) { feedbackModule.toast(`恢复默认订阅失败：${err.message}`, 'error'); return false; }
@@ -254,24 +285,20 @@
         if (field === 'included') item.included = !!el.checked;
         else if (field === 'includeByDefault') {
           const enabled = !!el.checked;
-          if (!enabled && item.includeByDefault && !window.confirm(`从默认订阅标准中取消“${item.name}”？已生成的月份（含本月）均保持不变，之后新建的月份将不再默认包含该项目。`)) { el.checked = true; return false; }
-          const prev = item.includeByDefault, targetId = item.id, targetMonth = service.monthKey();
-          item.includeByDefault = enabled;
-          service.commit(null, options);
+          const saved = isInDefaultCatalog(item.id);
+          el.checked = saved;
+          if (enabled === saved || defaultsBusy()) return false;
+          if (enabled && row.querySelectorAll('.invalid').length > 0) {
+            feedbackModule.toast('请先修正该订阅项目的无效名称或金额，再计入默认', 'warn');
+            return false;
+          }
+          if (!enabled && !window.confirm(`从默认订阅目录移除“${item.name}”？这会改变之后新建月份使用的默认订阅。`)) return false;
           void standardsEditorModule.syncDefaultSubscription(sharedModule.deepClone(item), enabled).then((ok) => {
             if (ok) {
               feedbackModule.toast(
-                enabled ? '已同步加入默认订阅标准（仅影响之后新建的月份，不改动已有月份）'
-                  : '已从默认订阅标准移除（仅影响之后新建的月份，已有月份保持不变）',
+                enabled ? '已加入默认订阅目录' : '已从默认订阅目录移除',
                 'success',
               );
-              return;
-            }
-            const current = state.monthsByKey?.[targetMonth]?.subscriptions?.items?.find((i) => i.id === targetId);
-            if (current && current.includeByDefault === enabled) {
-              current.includeByDefault = prev;
-              if (service.monthKey() === targetMonth) service.commit(null);
-              else persistenceModule.markMonthDirty('subscriptions', targetMonth);
             }
           });
           return true;
@@ -286,7 +313,7 @@
         mergeDraft, monthSnapshot, editableSnapshot, totals, syncCurrentMonth, option, itemHtml,
         defaultDraftItems, visibleDefaultDraftItems, sortDefaultDraftItems, defaultDiffCount,
         defaultItemHtml, defaultsSectionHtml, addDefaultItem, deleteDefaultItem, updateDefaultField,
-        renderSummary, render, updateResetControl, resetToDefaults,
+        renderSummary, render, isInDefaultCatalog, refreshDefaultControls, updateResetControl, resetToDefaults,
         commit, addItem, deleteItem, updateField,
       });
     },

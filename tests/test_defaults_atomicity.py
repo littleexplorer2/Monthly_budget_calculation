@@ -138,6 +138,43 @@ class DefaultsAtomicityTests(unittest.TestCase):
                             invalid_regions,
                             expected_revision=after["revision"],
                         )
+
+                    for bad_field, bad_value, pattern in (
+                        ("id", None, r"\.id"),
+                        ("id", 123, r"\.id"),
+                        ("name", None, r"\.name"),
+                        ("name", 123, r"\.name"),
+                        ("currency", None, r"\.currency"),
+                        ("cycle", None, r"\.cycle"),
+                    ):
+                        with self.subTest(field=bad_field, value=bad_value):
+                            bad_sub = self._payload(after)
+                            bad_sub["subscriptions"] = [{**payload["subscriptions"][0], bad_field: bad_value}]
+                            with self.assertRaisesRegex(ValueError, pattern):
+                                defaults.save_default_standards(bad_sub, expected_revision=after["revision"])
+
+                    too_many = self._payload(after)
+                    too_many["subscriptions"] = [
+                        {**payload["subscriptions"][0], "id": f"sub-{idx}"}
+                        for idx in range(501)
+                    ]
+                    with self.assertRaisesRegex(ValueError, "最多保存 500 项"):
+                        defaults.save_default_standards(too_many, expected_revision=after["revision"])
+
+                    bad_name_map = self._payload(after)
+                    bad_name_map["location_names"] = {"Shenzhen": None}
+                    with self.assertRaisesRegex(ValueError, "必须是字符串"):
+                        defaults.save_default_standards(bad_name_map, expected_revision=after["revision"])
+
+                    long_loc = self._payload(after)
+                    long_loc["variable"] = {"x" * 121: {"CNY": 10}}
+                    with self.assertRaisesRegex(ValueError, "120"):
+                        defaults.save_default_standards(long_loc, expected_revision=after["revision"])
+
+                    dup_loc = self._payload(after)
+                    dup_loc["variable"] = {"Shenzhen": {"CNY": 80}, " Shenzhen ": {"CNY": 90}}
+                    with self.assertRaisesRegex(ValueError, "重复"):
+                        defaults.save_default_standards(dup_loc, expected_revision=after["revision"])
             finally:
                 with defaults._DEFAULTS_LOCK:
                     defaults._apply_defaults_dict(

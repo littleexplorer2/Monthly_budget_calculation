@@ -2,8 +2,8 @@
 (function register(registry) {
   'use strict';
   registry.monthly = Object.freeze({
-    dependencies: Object.freeze(["analysis","http","calendar","feedback","itinerary","locations","navigation","network","persistence","results","shared","standards","standardsView","state","subscriptions","travel"]),
-    create({ analysis, http, calendar, feedback, itinerary, locations, navigation, network, persistence, results, shared, standards, standardsView, state: stateModule, subscriptions, travel }, service = {}) {
+    dependencies: Object.freeze(["analysis","http","calendar","feedback","itinerary","locations","navigation","network","persistence","results","shared","standards","standardsEditor","standardsView","state","subscriptions","travel"]),
+    create({ analysis, http, calendar, feedback, itinerary, locations, navigation, network, persistence, results, shared, standards, standardsEditor, standardsView, state: stateModule, subscriptions, travel }, service = {}) {
       const { state } = stateModule;
       const monthKey = () => `${state.year}-${shared.pad2(state.month)}`;
       const defaultMonthOptions = () => ({ region: 'Mainland', includeTravel: false, travelSelected: null });
@@ -95,10 +95,18 @@
         }
         if (state.activeSection === 'dashboard' && state.activeDashboardTab === 'analysis') analysis.renderAnalysis();
       }
+      function onDefaultsMetaRefreshed() {
+        subscriptions.refreshDefaultControls();
+        standardsEditor.updateDefaultsHint();
+      }
       async function navigateToMonth(year, month) {
         if (year < 2000 || year > 2100) { feedback.toast('超出支持年份范围（2000-2100）', 'warn'); return false; }
         if (year === state.year && month === state.month) return true;
         const targetKey = `${year}-${shared.pad2(month)}`, creates = !hasMonthData(targetKey);
+        if (creates && standardsEditor.runtime.defaultsSaveInFlight) {
+          feedback.toast('正在保存默认配置，请稍后再新建月份', 'warn');
+          return false;
+        }
         if (creates && !service.confirmMonthCreation(year, month)) return false;
         if (hasMonthData(monthKey()) && !(await persistence.persist('now'))) return false;
         if (creates) {
@@ -118,7 +126,7 @@
       return Object.assign(service, {
         monthKey, defaultMonthOptions, snapshotMonthOptions, saveMonthOptions, applyMonthOptions,
         syncOptionsUI, hasMonthData, confirmMonthCreation, updateTravelUiVisibility, calculate,
-        switchMonthData, renderMonthContext, renderSubscriptionChange, navigateToMonth, changeMonth, goThisMonth,
+        switchMonthData, renderMonthContext, renderSubscriptionChange, onDefaultsMetaRefreshed, navigateToMonth, changeMonth, goThisMonth,
       });
     },
   });

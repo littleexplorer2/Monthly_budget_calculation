@@ -5,16 +5,25 @@
     dependencies: Object.freeze(["shared","state"]),
     create({ shared, state: stateModule }, service = {}) {
       const { state } = stateModule;
-      const onDefaults = () => !!(state.editingDefaults && state.defaultsDraft);
-      const activeCustomLocations = () => (onDefaults() ? state.defaultsDraft.locations : state.customLocations) || [];
-      const activeCustomCurrencies = () => (onDefaults() ? state.defaultsDraft.currencyNames : state.customCurrencies) || {};
+      const activeCustomLocations = () => state.customLocations || [];
+      const activeCustomCurrencies = () => state.customCurrencies || {};
       const baseLocations = () => state.monthLocations || state.meta?.locations || [];
       const findLoc = (key) => baseLocations().find((l) => l.key === key) || service.activeCustomLocations().find((c) => c.key === key) || null;
       function locName(key) {
         if (key === 'Extra') return '额外预算';
         return state.monthLocationNames?.[key] || state.meta?.location_names?.[key]
-          || (onDefaults() && state.defaultsDraft.locationNames?.[key])
           || service.activeCustomLocations().find((x) => x.key === key)?.name || key;
+      }
+      function defaultLocName(key) {
+        if (key === 'Extra') return '额外预算';
+        return state.defaultsDraft?.locationNames?.[key] || state.meta?.location_names?.[key]
+          || state.defaultsDraft?.locations?.find((x) => x.key === key)?.name || key;
+      }
+      const defaultLocations = () => state.defaultsDraft?.locations || state.meta?.locations || [];
+      const defaultLocationCurrency = (loc) => defaultLocations().find((l) => l.key === loc)?.currency ?? null;
+      function defaultLocColor(loc) {
+        const idx = defaultLocations().findIndex((l) => l.key === loc);
+        return shared.LOC_COLORS[idx >= 0 ? idx % shared.LOC_COLORS.length : 0];
       }
       function allLocations() {
         const byKey = new Map(baseLocations().map((l) => [l.key, l]));
@@ -44,7 +53,7 @@
       }
       const locColorVars = (loc) => { const c = service.locColor(loc); return `--lc:${c};--lc-soft:${hexToRgba(c, 0.16)};--lc-border:${hexToRgba(c, 0.55)}`; };
       return Object.assign(service, {
-        locName, activeCustomLocations, activeCustomCurrencies, allLocations, locationCategory, locationCurrency,
+        locName, defaultLocName, defaultLocationCurrency, defaultLocColor, activeCustomLocations, activeCustomCurrencies, allLocations, locationCategory, locationCurrency,
         currencyName, currencyPriority, compareCurrencies, orderedCurrencies, regionName, hexToRgba, locColor, locColorVars,
       });
     },

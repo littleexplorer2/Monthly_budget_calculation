@@ -19,7 +19,11 @@
       function snapshotOverridesIntoState() {
         const entity = state.meta && state.year && state.month && state.standards ? state.monthsByKey[monthly.monthKey()] : null;
         if (!entity) return;
-        entity.standards = service.currentStandardsSnapshot();
+        const snap = service.currentStandardsSnapshot();
+        entity.standards = snap;
+        state.monthLocations = shared.deepClone(snap._locations || []);
+        state.monthLocationNames = shared.deepClone(snap._location_names || {});
+        state.monthCurrencyNames = shared.deepClone(snap._currency_names || {});
         state.monthStandardsSnapshot = true;
       }
       function ensureExtraStandards() {
