@@ -17,7 +17,7 @@ function calcResult({ legacyExtra = false } = {}) {
   const fixedRows = [
     { location: 'Mainland', type: '固定预算', currency: 'CNY', avg_rate: 1, local_cost: 64, rmb_cost: 64 },
     { location: 'Mainland', type: '固定预算', currency: 'USD', avg_rate: 7.1, local_cost: 22, rmb_cost: 156.2 },
-    { location: '上海', type: '旅居一次性费用', currency: 'CNY', avg_rate: 1, local_cost: 200, rmb_cost: 200 },
+    { location: 'Shanghai', type: '旅居一次性费用', currency: 'CNY', avg_rate: 1, local_cost: 200, rmb_cost: 200 },
   ];
   if (legacyExtra) {
     fixedRows.splice(2, 0, {
@@ -73,6 +73,8 @@ test('结果页只保留每日与订阅固定预算两张明细卡', async () =>
   assert.deepEqual(rowTypes(doc, 'fixed-details-table'), ['固定预算', '固定预算', '旅居一次性费用']);
   assert.deepEqual(rowCells(doc, 'fixed-details-table')[0].slice(0, 4),
     ['内地', '固定预算', 'CNY', '64.00']);
+  assert.equal(rowCells(doc, 'daily-details-table')[1][0], '内地');
+  assert.equal(rowCells(doc, 'fixed-details-table')[2][0], '内地');
 });
 
 test('可变与固定两张表的合计正好等于本月总预算', async () => {

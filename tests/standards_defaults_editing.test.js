@@ -115,10 +115,10 @@ function loadAppForTest() {
           locations: [
             { key: 'Shenzhen', name: '深圳', category: 'variable', currency: 'CNY' },
             // 真实 /api/meta 的注册表里包含全部旅居地点，不能把它当成「新建」列表
-            { key: 'Shanghai', name: '上海', category: 'travel', currency: 'CNY' },
-            { key: 'Taipei', name: '台北', category: 'travel', currency: 'TWD' },
+            { key: 'Shanghai', name: '内地', category: 'travel', currency: 'CNY' },
+            { key: 'Taipei', name: '台湾', category: 'travel', currency: 'TWD' },
           ],
-          location_names: { Shenzhen: '深圳', Shanghai: '上海', Taipei: '台北' },
+          location_names: { Shenzhen: '深圳', Shanghai: '内地', Taipei: '台湾' },
           currency_names: { CNY: '人民币', TWD: '新台币' },
           currencies: ['CNY', 'USD', 'HKD'],
           regions: [{ key: 'Mainland', name: '内地' }, { key: 'Overseas', name: '境外' }],

@@ -4,7 +4,7 @@
   registry.shared = Object.freeze({
     dependencies: Object.freeze([]),
     create({}, service = {}) {
-      const LOC_COLORS = ['#2563eb', '#047857', '#b45309', '#7e22ce', '#0e7490', '#b91c1c'];
+      const LOC_COLORS = ['#2563eb', '#047857', '#b45309', '#7e22ce', '#0e7490', '#b91c1c', '#4d7c0f'];
       const EXTRA_CURRENCIES = ['CNY', 'HKD', 'USD'];
       const $ = (sel, root = document) => root.querySelector(sel);
       const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));

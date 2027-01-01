@@ -12,6 +12,7 @@ TRAVEL_BUDGET_STANDARDS = {
     "Shanghai": {"CNY": {"daily": 175, "once": 200}},
     "Taipei": {"TWD": {"daily": 1450, "once": 1000}},
     "Bangkok": {"THB": {"daily": 1100, "once": 2000}},
+    "Macau": {"MOP": {"daily": 300, "once": 400}},
 }
 
 

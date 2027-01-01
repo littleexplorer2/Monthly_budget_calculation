@@ -28,7 +28,7 @@ def _defaults_snapshot(*, configured: bool = True) -> dict:
             "appliesTo": {"Mainland": True, "Overseas": True},
         }],
         "subscriptions_configured": configured,
-        "location_names": {"Shenzhen": "深圳", "Shanghai": "上海"},
+        "location_names": {"Shenzhen": "深圳", "Shanghai": "内地"},
         "currency_names": {"CNY": "人民币", "USD": "美元"},
         "customized": configured,
         "load_error": None,

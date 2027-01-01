@@ -8,10 +8,10 @@ from application import defaults as app_defaults
 
 LOCATION_NAMES = {
     "Shenzhen": "深圳", "Hong_Kong": "香港", "Chengdu": "成都",
-    "Shanghai": "上海", "Taipei": "台北", "Bangkok": "曼谷", "Extra": "额外预算",
+    "Shanghai": "内地", "Taipei": "台湾", "Bangkok": "泰国", "Macau": "澳门", "Extra": "额外预算",
 }
 REGION_NAMES = {"Mainland": "内地", "Overseas": "境外"}
-CURRENCY_NAMES = {"CNY": "人民币", "HKD": "港币", "USD": "美元", "TWD": "新台币", "THB": "泰铢"}
+CURRENCY_NAMES = {"CNY": "人民币", "HKD": "港币", "USD": "美元", "TWD": "新台币", "THB": "泰铢", "MOP": "澳门元"}
 CURRENCY_PRIORITY = ("CNY", "HKD", "USD")
 _CURR_RE = re.compile(r"[A-Z]{2,6}")
 

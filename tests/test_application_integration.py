@@ -133,6 +133,11 @@ class ApplicationIntegrationTests(unittest.TestCase):
 
     @staticmethod
     def _fixture_download(ticker, **kwargs):
+        if ticker == "MOPCNY=X":
+            return pd.DataFrame(
+                {"Open": [0.25, 0.75], "Close": [0.75, 1.25]},
+                index=pd.to_datetime(["2025-01-02", "2025-01-06"]),
+            )
         if ticker != "USDCNY=X":
             raise AssertionError(f"未声明的行情依赖：{ticker}")
         # 两个不同年份的哨兵记录必须被排除。有效交易日是周四和下周一，
@@ -212,6 +217,38 @@ class ApplicationIntegrationTests(unittest.TestCase):
             result = rates_service._fetch_rates_parallel(["CNY"], "2025-01-01", "2025-01-31")
         self.assertTrue((result["CNY"] == 1).all())
         self.download.assert_not_called()
+
+    def test_builtin_macau_travel_standard_uses_daily_and_monthly_mop_rates(self):
+        revision = self.request("GET", "/api/meta")["defaults_revision"]
+        meta = self.request("POST", "/api/defaults/reset", {"base_revision": revision})
+        travel = {row["key"]: row for row in meta["locations"] if row["category"] == "travel"}
+        self.assertEqual({key: row["name"] for key, row in travel.items()}, {
+            "Shanghai": "内地", "Taipei": "台湾", "Bangkok": "泰国", "Macau": "澳门",
+        })
+        macau = travel["Macau"]
+        self.assertEqual((macau["currency"], macau["currency_name"], macau["daily"], macau["once"]),
+                         ("MOP", "澳门元", 300, 400))
+
+        path = "/api/months/2025-01"
+        month = self.request("POST", path + "/ensure", {})["month"]
+        self.assertEqual(month["standards"]["travel"]["Macau"], {"MOP": {"daily": 300, "once": 400}})
+        month["itinerary"] = {"Macau": [
+            {"start": "2025-01-02", "end": "2025-01-02"},
+            {"start": "2025-01-06", "end": "2025-01-06"},
+        ]}
+        month["options"].update(includeTravel=True, travelSelected=["Macau"])
+        saved = self.request("PUT", path, {"base_revision": month["revision"], "data": month})
+        result = self.request("POST", path + "/calculate", {"base_revision": saved["revision"]})["result"]
+        daily, = result["daily_details"]
+        once, = result["fixed_details"]
+        once_rmb = round(400 * (0.5 * 5 + 1.0 * 26) / 31, 2)
+        self.assertEqual((daily["location"], daily["currency"], daily["variable_cost_local"], daily["variable_cost_rmb"]),
+                         ("Macau", "MOP", 600, 450))
+        self.assertEqual((once["location"], once["currency"], once["local_cost"], once["rmb_cost"]),
+                         ("Macau", "MOP", 400, once_rmb))
+        self.assertEqual(result["summary"]["总预算(人民币)"], 450 + once_rmb)
+        self.download.assert_called_once()
+        self.assertEqual(self.download.call_args.args[0], "MOPCNY=X")
 
     def test_monthly_rate_cache_separates_two_cutoff_dates_in_the_same_month(self):
         import datetime as dt
